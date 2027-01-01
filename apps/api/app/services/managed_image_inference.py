@@ -120,6 +120,7 @@ class ManagedImageOperation:
             "interactive_predict",
             "ai_mask_accept",
             "secondary_inference",
+            "plugin_image_analysis",
         }:
             raise ValueError("unsupported managed image operation")
         self.db, self.task_id, self.project_id = db, task.id, task.project_id
@@ -325,11 +326,16 @@ class ManagedImageOperation:
             )
         try:
             await self._freeze(annotations_read=annotations_read)
+            lease_owner_kind = (
+                "predict_test"
+                if self.operation == "plugin_image_analysis"
+                else self.operation
+            )
             self.inputs = await originals.settled(
                 prediction_inputs.PredictionInputs.create(
                     factory,
                     owner_id=self.request_id,
-                    owner_kind=self.operation,
+                    owner_kind=lease_owner_kind,
                     task_id=self.task_id,
                     guard=self._guard,
                     source_ref=self._input_source_ref(),

@@ -5,6 +5,7 @@ import type { PluginDeployerStatusOut, PluginDeployJobOut } from "@/api/adminPlu
 import type { CustomThemePluginPreference } from "@/api/auth";
 import type { NotificationChannelUpdateIn } from "@/api/notificationChannels";
 import type { CustomPluginCatalogUpsertRequest } from "@/api/plugins";
+import type { WorkbenchPluginSource } from "@/api/workbenchPlugins";
 
 import type { OrgChannelProbeFeedback } from "./NotificationChannelOrgConfigPanel";
 import type { PluginDeployModalState } from "./PluginDeployJobViews";
@@ -59,6 +60,7 @@ const PluginDeployJobProgressModal = lazy(() =>
 );
 
 export interface PluginMarketModalHostProps {
+  onInstallWorkbench?: (source: WorkbenchPluginSource) => void;
   isSuperAdmin: boolean;
   edition?: "team" | "personal";
   installUrl: string;
@@ -181,6 +183,7 @@ export function PluginMarketModalHost(props: PluginMarketModalHostProps): ReactN
           isSuperAdmin={isSuperAdmin}
           onClose={props.onCloseInstallUrl}
           onInstallPersonalTheme={props.onInstallPersonalTheme}
+          onInstallWorkbench={props.onInstallWorkbench}
           onAddCatalogPlugin={props.onAddCatalogPlugin}
         />
       )}

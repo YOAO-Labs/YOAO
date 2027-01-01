@@ -8,6 +8,7 @@ import { VariantSelector } from "@/components/ml/VariantSelector";
 import type { AttributeField } from "@/api/projects";
 import type { AnnotationResponse } from "@/types";
 import { displayClassName } from "../stage/colors";
+import { selectVariants } from "@/api/inferenceVariants";
 import {
   SchemaForm,
   deriveDefaults,
@@ -171,12 +172,7 @@ export function SecondaryInferenceBar({
       const resp = await run.mutateAsync({
         taskId,
         annotationId: annotation.id,
-        body: buildSecondaryInferencePayload(
-          cap,
-          paramsByKey[key],
-          variantByKey[key],
-          promptByKey[key],
-        ),
+        body: buildSecondaryInferencePayload(cap, paramValues, variantByKey[key], promptByKey[key]),
       });
       if (latestOwner.current !== owner) return;
       const childCount = resp.created_children.length;
@@ -234,10 +230,11 @@ export function SecondaryInferenceBar({
     setParamsByKey((prev) => ({ ...prev, [selKey]: next }));
     savePref(selKey, { params: next });
   };
-  const paramValues = {
-    ...deriveDefaults(selected.model.params as JsonSchemaObject),
-    ...paramsByKey[selKey],
-  };
+  const paramValues = deriveDefaults(selected.model.params);
+  for (const [key, value] of Object.entries(paramsByKey[selKey] ?? {})) {
+    const field = selected.model.params?.properties?.[key] as JsonSchemaField | undefined;
+    if (field && !field.readOnly) paramValues[key] = value;
+  }
   const renderPrimary = (compact: boolean) => (
     <div className="flex w-full min-w-0 flex-col gap-3">
       {wantsText && (
@@ -368,7 +365,13 @@ export function SecondaryInferenceBar({
                   supportedVariants={selected.model.supported_variants}
                   variantCombinations={selected.model.variant_combinations}
                   defaults={selected.model.default_variants ?? {}}
-                  value={variantByKey[selKey] ?? {}}
+                  value={selectVariants(
+                    selected.model.supported_variants,
+                    selected.model.variant_combinations,
+                    selected.model.default_variants,
+                    variantByKey[selKey],
+                    selected.model.params,
+                  )}
                   disabled={busy}
                   onChange={(next) => {
                     setVariantByKey((prev) => ({ ...prev, [selKey]: next }));

@@ -1,4 +1,5 @@
 import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
+import type { ActivePluginHeatmap } from "../state/useWorkbenchPluginBridge";
 import type { CommitPolygonSlice } from "../stage/usePolygonSlice";
 import type { TrackerReviewProjection } from "@/hooks/videoTrackerReviewScope";
 import type { VideoTrackContextBarProps } from "../stage/VideoTrackContextBar";
@@ -140,6 +141,7 @@ interface WorkbenchStageHostCommonProps {
   maskCompareStore?: MaskCompareTileStore | null;
   stageKind: StageKind;
   pluginCandidates?: readonly ProposalCandidateItemV1[];
+  pluginHeatmaps?: readonly ActivePluginHeatmap[];
   taskId: string | null;
   overlays: ReactNode;
   readOnly: boolean;
@@ -283,6 +285,7 @@ interface WorkbenchStageHostImageProps {
   maskReadOnly?: boolean;
   fileUrl: string | null;
   imageSource?: WorkbenchImageSource | null;
+  onDisplayedImageChange?: (identity: string | null) => void;
   onRetryImagePyramid?: () => Promise<void>;
   mediaKey?: string | null;
   blurhash?: string | null;
@@ -412,6 +415,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
     const {
       stageKind,
       pluginCandidates,
+      pluginHeatmaps,
       maskCompareStore,
       taskId,
       overlays,
@@ -555,6 +559,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
       maskReadOnly,
       fileUrl,
       imageSource,
+      onDisplayedImageChange,
       onRetryImagePyramid,
       mediaKey,
       blurhash,
@@ -813,6 +818,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             readOnly={readOnly}
             fileUrl={fileUrl}
             imageSource={imageSource}
+            onDisplayedImageChange={onDisplayedImageChange}
             onRetryImagePyramid={onRetryImagePyramid}
             mediaKey={mediaKey}
             blurhash={blurhash}
@@ -847,6 +853,7 @@ export const WorkbenchStageHost = forwardRef<VideoStageControls, WorkbenchStageH
             onCommitRotateBbox={onCommitRotateBbox}
             onSamPrompt={onSamPrompt}
             pluginCandidates={pluginCandidates}
+            pluginHeatmaps={pluginHeatmaps}
             samCandidates={samCandidates}
             samMaskRecords={samMaskRecords}
             onSelectSamMaskCandidate={onSelectSamMaskCandidate}

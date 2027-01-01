@@ -115,7 +115,8 @@
             "managed_evaluation_receipt",
             "managed_evaluation_seal",
             "versions",
-            "plugin_ui_rpc"
+            "plugin_ui_rpc",
+            "plugin_image_analysis"
           ]
         },
         "request_id": { "type": "string", "format": "uuid" },
@@ -153,7 +154,8 @@
                   "trained_model_receipt",
                   "managed_evaluation_receipt",
                   "managed_evaluation_seal",
-                  "plugin_ui_rpc"
+                  "plugin_ui_rpc",
+                  "plugin_image_analysis"
                 ]
               }
             }
@@ -172,7 +174,8 @@
                   "trained_model_receipt",
                   "managed_evaluation_profile",
                   "managed_evaluation_receipt",
-                  "versions"
+                  "versions",
+                  "plugin_ui_rpc"
                 ]
               }
             }
@@ -201,7 +204,12 @@
           "if": {
             "properties": {
               "operation": {
-                "enum": ["warmup", "install_trained_model", "managed_evaluation_seal"]
+                "enum": [
+                  "warmup",
+                  "install_trained_model",
+                  "managed_evaluation_seal",
+                  "plugin_image_analysis"
+                ]
               }
             }
           },
@@ -212,6 +220,46 @@
                   { "$ref": "#/$defs/binding" },
                   { "properties": { "kind": { "const": "scope" } }, "required": ["kind"] }
                 ]
+              },
+              "endpoint_subject": {
+                "properties": {
+                  "purpose": { "const": "execution" },
+                  "authority": {
+                    "type": "object",
+                    "properties": { "kind": { "const": "scope" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "plugin_image_analysis" } } },
+          "then": {
+            "properties": {
+              "body": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "method",
+                  "panel_id",
+                  "expected_revision",
+                  "timeout_ms",
+                  "model_variants",
+                  "payload"
+                ],
+                "properties": {
+                  "method": { "type": "string", "minLength": 1 },
+                  "panel_id": { "type": "string", "minLength": 1 },
+                  "expected_revision": { "type": "integer", "minimum": 1 },
+                  "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000 },
+                  "model_variants": {
+                    "type": "object",
+                    "propertyNames": { "minLength": 1 },
+                    "additionalProperties": { "type": "string", "minLength": 1 }
+                  },
+                  "payload": { "type": "object" }
+                }
               }
             }
           }
@@ -438,7 +486,9 @@
     "managed_evaluation_profile": "backend_read",
     "managed_evaluation_receipt": "backend_read",
     "managed_evaluation_seal": "execution",
-    "versions": "backend_read"
+    "versions": "backend_read",
+    "plugin_ui_rpc": "backend_read",
+    "plugin_image_analysis": "execution"
   },
   "x-fixed-http-endpoint": "POST /v1/backends/control",
   "x-body-operation-key": "operation"

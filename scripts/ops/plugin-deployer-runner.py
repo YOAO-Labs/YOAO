@@ -4547,7 +4547,10 @@ class PluginDeployerRunner:
         reporter.event("preparing", f"正在创建私有收据目录并向平台预留安装：{name}")
         state_dir = _safe_private_dir(self.state_root / f"inst-{uuid.uuid4().hex[:12]}")
         deployment = self._make_deployment(state_dir)
-        prepared = deployment.prepare(resolved.config)
+        prepared = deployment.prepare(
+            resolved.config,
+            **({"panel_job_id": str(job["id"])} if payload.get("panel_digest") else {}),
+        )
         prepared_id = str(prepared.installation.installation_id)
         reporter.log(
             f"已向平台预留安装：installation_id={prepared_id} state_dir={state_dir.name}",
@@ -5267,6 +5270,10 @@ class PluginDeployerRunner:
                     url=endpoint_url,
                     auth_token=auth_token,
                     manifest=validated.manifest,
+                    panel_job_id=job["id"] if payload.get("panel_digest") else None,
+                    panel_source_tree_sha256=source.get("source_tree_sha256")
+                    if payload.get("panel_digest")
+                    else None,
                     resource=binding,
                 )
             )
@@ -5321,6 +5328,7 @@ class PluginDeployerRunner:
                 plugin_id=validated.manifest.plugin_id,
                 plugin_version=validated.manifest.version,
                 manifest=validated.manifest,
+                source_tree_sha256=source.get("source_tree_sha256"),
             )
             receipt = {
                 "version": 1,
@@ -5776,6 +5784,7 @@ class PluginDeployerRunner:
             plugin_id=getattr(current.installation.manifest, "plugin_id", None),
             plugin_version=getattr(current.installation.manifest, "version", None),
             manifest=current.installation.manifest,
+            source_tree_sha256=receipt.get("source_tree_sha256"),
         )
         try:
             self._wait_local_http_ready(
@@ -7492,6 +7501,10 @@ class PluginDeployerRunner:
                     url=endpoint_url,
                     auth_token=auth_token,
                     manifest=manifest,
+                    panel_job_id=job["id"] if payload.get("panel_digest") else None,
+                    panel_source_tree_sha256=source.get("source_tree_sha256")
+                    if payload.get("panel_digest")
+                    else None,
                     resource=binding,
                 )
             )
@@ -7833,6 +7846,7 @@ class PluginDeployerRunner:
                     entrypoint=list(launch_info["entrypoint"]),
                     lockfile_sha256=str(launch_info["lockfile_sha256"]),
                     entrypoint_sha256=str(launch_info["entrypoint_sha256"]),
+                    source_tree_sha256=source.get("source_tree_sha256"),
                     resource=binding,
                 )
                 activate_req = PluginActivateRequest(
@@ -8340,6 +8354,7 @@ class PluginDeployerRunner:
                     entrypoint=list(reconciled["entrypoint"]),
                     lockfile_sha256=str(reconciled["lockfile_sha256"]),
                     entrypoint_sha256=str(reconciled["entrypoint_sha256"]),
+                    source_tree_sha256=receipt.get("source_tree_sha256"),
                     resource=binding,
                 )
                 act_req = PluginActivateRequest(
@@ -8787,6 +8802,7 @@ class PluginDeployerRunner:
                     entrypoint=list(restart_launched["entrypoint"]),
                     lockfile_sha256=str(restart_launched["lockfile_sha256"]),
                     entrypoint_sha256=str(restart_launched["entrypoint_sha256"]),
+                    source_tree_sha256=receipt.get("source_tree_sha256"),
                     resource=binding_after,
                 )
                 act_req = PluginActivateRequest(
@@ -10480,6 +10496,9 @@ class PluginDeployerRunner:
                     manifest=validated.manifest,
                     resource=binding,
                     update_job_id=job_id,
+                    panel_source_tree_sha256=source.get("source_tree_sha256")
+                    if payload.get("panel_digest")
+                    else None,
                 )
             )
             cand_id = str(prepared.installation.installation_id)
@@ -10536,6 +10555,7 @@ class PluginDeployerRunner:
                 plugin_id=validated.manifest.plugin_id,
                 plugin_version=validated.manifest.version,
                 manifest=validated.manifest,
+                source_tree_sha256=source.get("source_tree_sha256"),
             )
             cand_receipt = {
                 "version": 1,
@@ -11254,6 +11274,9 @@ class PluginDeployerRunner:
                     manifest=manifest,
                     resource=binding,
                     update_job_id=job_id,
+                    panel_source_tree_sha256=source.get("source_tree_sha256")
+                    if payload.get("panel_digest")
+                    else None,
                 )
             )
             cand_id = str(prepared.installation.installation_id)
@@ -11450,6 +11473,7 @@ class PluginDeployerRunner:
                     entrypoint=list(cand_launch_info["entrypoint"]),
                     lockfile_sha256=str(cand_launch_info["lockfile_sha256"]),
                     entrypoint_sha256=str(cand_launch_info["entrypoint_sha256"]),
+                    source_tree_sha256=source.get("source_tree_sha256"),
                     resource=binding,
                 )
                 act_req = PluginActivateRequest(
@@ -11743,6 +11767,7 @@ class PluginDeployerRunner:
                             entrypoint=list(restarted["entrypoint"]),
                             lockfile_sha256=str(restarted["lockfile_sha256"]),
                             entrypoint_sha256=str(restarted["entrypoint_sha256"]),
+                            source_tree_sha256=old_receipt.get("source_tree_sha256"),
                             resource=binding,
                         )
                         rb_act = PluginActivateRequest(

@@ -39,7 +39,9 @@ from app.services.plugin_url_inspector import (
     validate_public_https_url,
 )
 
-CustomCatalogExtensionPoint = Literal["inference", "trainer", "format_adapter"]
+CustomCatalogExtensionPoint = Literal[
+    "inference", "trainer", "format_adapter", "workbench"
+]
 CustomCatalogSourceType = Literal["url", "manual"]
 
 _CATALOG_ID_RE = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
@@ -487,6 +489,8 @@ async def build_custom_catalog_upsert_payload(
         projected_manifest, runtime_format_id, channel_id = project_manifest_summary(
             manifest
         )
+        if manifest.extension_point == "workbench" and inspected.manifest_sha256:
+            projected_manifest["manifest_sha256"] = inspected.manifest_sha256
         homepage = _validate_optional_homepage(manifest.homepage)
         match_plugin_ids = _dedupe_ids(
             [runtime_format_id, channel_id, manifest.plugin_id, catalog_id]

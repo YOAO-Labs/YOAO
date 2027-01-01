@@ -38,6 +38,7 @@ export const CATEGORY_LABELS: Record<CatalogCategoryFilter, string> = {
   all: "全部类型",
   ui_theme: "外观主题",
   workbench_preset: "工作台预设",
+  workbench: "工作台插件",
   notification_channel: "通知渠道",
   inference: "推理模型",
   trainer: "训练框架",
@@ -48,6 +49,7 @@ const CATEGORY_FILTER_OPTIONS: FilterComboboxOption[] = [
   { value: "all", label: "全部类型" },
   { value: "ui_theme", label: "外观主题" },
   { value: "workbench_preset", label: "工作台预设" },
+  { value: "workbench", label: "工作台插件" },
   { value: "notification_channel", label: "通知渠道" },
   { value: "inference", label: "推理模型" },
   { value: "trainer", label: "训练框架" },
@@ -119,6 +121,7 @@ export interface PluginCatalogViewProps {
   pluginView: PluginCatalogViewMode;
   allCatalogCount: number;
   enabledPluginsCount: number;
+  workbenchSection?: ReactNode;
   filteredCatalog: readonly StaticCatalogPluginManifest[];
   filteredOrphanBoundChannels: readonly UserNotificationChannelRecord[];
   cat: CatalogCategoryFilter;
@@ -163,6 +166,7 @@ export function PluginCatalogView({
   pluginView,
   allCatalogCount,
   enabledPluginsCount,
+  workbenchSection,
   filteredCatalog,
   filteredOrphanBoundChannels,
   cat,
@@ -459,6 +463,7 @@ export function PluginCatalogView({
         </div>
       )}
 
+      {workbenchSection}
       {catalogStatusPending ? (
         <div
           role="status"
@@ -479,7 +484,7 @@ export function PluginCatalogView({
             重试加载
           </Button>
         </div>
-      ) : pluginView === "enabled" && enabledPluginsCount === 0 ? (
+      ) : !workbenchSection && pluginView === "enabled" && enabledPluginsCount === 0 ? (
         <div className="sc-empty-enter flex flex-col items-center gap-2.5 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="brush" size={24} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">尚未启用任何插件</div>
@@ -498,7 +503,7 @@ export function PluginCatalogView({
             浏览插件目录
           </Button>
         </div>
-      ) : totalVisibleItems === 0 && orderedDomainSections.length === 0 ? (
+      ) : !workbenchSection && totalVisibleItems === 0 && orderedDomainSections.length === 0 ? (
         <div className="sc-empty-enter flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-(--sc-pad-empty-x) py-(--sc-pad-empty-y) text-center">
           <Icon name="search" size={22} className="text-muted-foreground" />
           <div className="text-sm font-medium text-foreground">

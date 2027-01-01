@@ -69,7 +69,7 @@ const polygonResponse = {
   ],
 };
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-async function json<T>(response: APIResponse): Promise<T> {
+async function json<T>(response: Pick<APIResponse, "ok" | "text" | "status" | "json">): Promise<T> {
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBe(true);
   return response.json() as Promise<T>;
 }
@@ -269,17 +269,14 @@ test.describe("E1 interactive toolbar layers", () => {
     }) => {
       const { taskId } = await fixtureFor(seed, data, media);
       const adminToken = await seed.accessToken(data.admin_email);
-      const second = await json<{ id: string }>(
-        await request.post(`${API_BASE}/api/v1/projects/${data.project_id}/ml-backends`, {
-          headers: auth(adminToken),
-          data: {
-            name: "E1 第二测试后端",
-            url: "http://second-toolbar.e2e:9999",
-            is_interactive: true,
-            extra_params: { e2e_mock: true },
-          },
-        }),
+      const second = await seed.alternateBackend(data.project_id);
+      const binding = await json(
+        await request.put(
+          `${API_BASE}/api/v1/projects/${data.project_id}/ml-backends/${second.id}/enablement`,
+          { headers: auth(adminToken), data: { enabled: true } },
+        ),
       );
+      expect(binding).toMatchObject({ enabled: true, backend: { id: second.id } });
       const routed = await routeML(page, polygonResponse);
       await openWorkbench(
         page,
@@ -293,7 +290,9 @@ test.describe("E1 interactive toolbar layers", () => {
       await page.getByTestId("single-frame-output-geometry-select").selectOption("polygon");
       await openContextToolbar(page, "interactive");
       await page.getByTestId("interactive-toolbar-advanced-toggle").click();
-      await page.getByTestId("ai-tool-backend-select").selectOption(second.id);
+      const backend = page.getByTestId("ai-tool-backend-select");
+      await expect(backend).toHaveValue(data.ml_backend_id);
+      await backend.selectOption(second.id);
       await page.getByTestId("ai-tool-model-select").selectOption("e2e-alternate-model");
       const savedProject = page.waitForResponse(
         (response) =>
@@ -319,7 +318,7 @@ test.describe("E1 interactive toolbar layers", () => {
       const count = routed.calls.length;
       await openContextToolbar(page, "interactive");
       await page.getByTestId("interactive-toolbar-advanced-toggle").click();
-      await expect(page.getByTestId("ai-tool-backend-select")).toHaveValue(second.id);
+      await expect(backend).toHaveValue(second.id);
       await expect(page.getByTestId("ai-tool-model-select")).toHaveValue("e2e-alternate-model");
       await expect(variant).toHaveValue("large");
       await openContextToolbar(page, "interactive");
@@ -347,7 +346,7 @@ test.describe("E1 interactive toolbar layers", () => {
       await selectTool(page, media, "smart-point");
       await openContextToolbar(page, "interactive");
       await page.getByTestId("interactive-toolbar-advanced-toggle").click();
-      await expect(page.getByTestId("ai-tool-backend-select")).toHaveValue(second.id);
+      await expect(backend).toHaveValue(second.id);
       await expect(page.getByTestId("ai-tool-model-select")).toHaveValue("e2e-alternate-model");
       await expect(variant).toHaveValue("large");
       expect(routed.calls).toHaveLength(count);

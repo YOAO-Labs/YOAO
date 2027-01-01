@@ -144,6 +144,32 @@ describe("buildSecondaryInferencePayload", () => {
     expect(buildSecondaryInferencePayload(c).params).toBeNull();
   });
 
+  it("drops retired keys and resolves a valid installed OCR combination", () => {
+    const c = cap(
+      {
+        id: "reader",
+        task: "ocr",
+        supported_variants: [
+          { key: "version", variants: [{ value: "v5" }, { value: "v6" }] },
+          { key: "size", variants: [{ value: "mobile" }, { value: "tiny" }] },
+        ],
+        variant_combinations: [
+          ["v5", "mobile"],
+          ["v6", "tiny"],
+        ],
+        default_variants: { version: "v5", size: "mobile" },
+      },
+      "attributes",
+    );
+    expect(
+      buildSecondaryInferencePayload(c, undefined, {
+        version: "v6",
+        size: "mobile",
+        retired: "old",
+      }).model_variants,
+    ).toEqual({ version: "v6", size: "tiny" });
+  });
+
   it("variants: 用户所选档位覆盖模型默认 (缺轴回落默认)", () => {
     const c = cap(
       { id: "yolo-det", task: "detection", default_variants: { series: "yolo11", size: "l" } },

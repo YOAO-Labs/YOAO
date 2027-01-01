@@ -229,7 +229,7 @@ export function StageCard({
           ? (stageArgs?.params ?? {})
           : Object.fromEntries(
               Object.entries(cfg.paramsValue).filter(
-                ([key]) => key in (selectedModel.params?.properties ?? {}),
+                ([key]) => !axisKeys.has(key) && key in (selectedModel.params?.properties ?? {}),
               ),
             ),
         ...(isCropDetectGeometry && cfg.selectedClassIdx.size

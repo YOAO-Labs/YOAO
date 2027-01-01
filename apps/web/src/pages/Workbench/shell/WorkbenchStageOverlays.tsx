@@ -129,7 +129,6 @@ export interface WorkbenchStageOverlaysProps {
   interactiveVariantGroups: ComponentProps<typeof InteractiveToolBar>["variantGroups"];
   interactiveVariantCombos: ComponentProps<typeof InteractiveToolBar>["variantCombinations"];
   interactiveVariantSlice: Record<string, string>;
-  interactiveProjectVariantSlice: Record<string, string>;
   handleInteractiveVariantChange: (next: Record<string, unknown>) => void;
   interactiveParamsSchema: ComponentProps<typeof InteractiveToolBar>["paramsSchema"];
   interactivePrimaryParamsSchema?: ComponentProps<typeof InteractiveToolBar>["primaryParamsSchema"];
@@ -264,7 +263,6 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
     interactiveVariantGroups,
     interactiveVariantCombos,
     interactiveVariantSlice,
-    interactiveProjectVariantSlice,
     handleInteractiveVariantChange,
     interactiveParamsSchema,
     interactivePrimaryParamsSchema,
@@ -509,7 +507,7 @@ export function WorkbenchStageOverlays(props: WorkbenchStageOverlaysProps) {
             variantGroups={interactiveVariantGroups}
             variantCombinations={interactiveVariantCombos}
             variantDefaults={interactiveVariantSlice}
-            variantValue={interactiveProjectVariantSlice}
+            variantValue={interactiveVariantSlice}
             onVariantChange={handleInteractiveVariantChange}
             paramsSchema={interactiveParamsSchema}
             primaryParamsSchema={interactivePrimaryParamsSchema}

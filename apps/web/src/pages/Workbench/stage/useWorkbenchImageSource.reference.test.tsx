@@ -1,23 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "@/stores/authStore";
 import { useWorkbenchImageSource } from "./useWorkbenchImageSource";
 
 type HookTask = NonNullable<Parameters<typeof useWorkbenchImageSource>[0]>;
 
 const verifiedCalls: Array<string | null> = [];
+const referenceDigest = "a".repeat(64);
+const managedDigest = "b".repeat(64);
+let verifiedPath: string | null = null;
 
 vi.mock("@/hooks/useVerifiedImage", () => ({
   formatVerifiedContentErrorReceipt: () => null,
   useVerifiedImage: (path: string | null) => {
     verifiedCalls.push(path);
+    const ready = !!path && path === verifiedPath;
     return {
-      url: null,
+      url: ready ? "blob:reference" : null,
       image: null,
-      ready: false,
-      error: path ? "图片格式或大小超出当前原地引用支持范围" : null,
+      ready,
+      error: path && !ready ? "图片格式或大小超出当前原地引用支持范围" : null,
       errorReceipt: null,
       retry: vi.fn(),
     };
@@ -25,10 +29,11 @@ vi.mock("@/hooks/useVerifiedImage", () => ({
 }));
 
 vi.mock("@/hooks/useOriginalImage", () => ({
-  useOriginalImage: () => ({
-    url: null,
+  useOriginalImage: (resource: unknown) => ({
+    url: resource ? "blob:managed" : null,
+    sha256: resource ? managedDigest : null,
     image: null,
-    ready: true,
+    ready: !!resource,
     error: null,
     errorReceipt: null,
     version: 0,
@@ -54,7 +59,7 @@ function makeTask(fileType: "image" | "video" | "point_cloud"): HookTask {
     file_path: "__aap_reference__/abc",
     file_type: fileType,
     storage_mode: "reference",
-    content_sha256: "a".repeat(64),
+    content_sha256: referenceDigest,
     status: "pending",
     version: 1,
     created_at: "2026-12-21T00:00:00Z",
@@ -63,6 +68,31 @@ function makeTask(fileType: "image" | "video" | "point_cloud"): HookTask {
 }
 
 describe("useWorkbenchImageSource reference modality gating", () => {
+  const { user, sessionId } = useAuthStore.getState();
+  afterEach(() => {
+    cleanup();
+    verifiedPath = null;
+    useAuthStore.setState({ user, sessionId });
+  });
+
+  it("binds only to a ready reference read or the managed original's own verified digest", () => {
+    const reference = makeTask("image");
+    const { result, rerender } = renderHook((task: HookTask) => useWorkbenchImageSource(task), {
+      initialProps: reference,
+      wrapper: makeWrapper(),
+    });
+    expect(result.current.verifiedSha256).toBeNull();
+    verifiedPath = `/files/tasks/task-image/content?sha256=${referenceDigest}`;
+    rerender(reference);
+    expect(result.current.verifiedSha256).toBe(referenceDigest);
+    rerender({ ...reference, content_sha256: "c".repeat(64) });
+    expect(result.current.verifiedSha256).toBeNull();
+
+    rerender({ ...reference, storage_mode: "managed" });
+    expect(result.current.verifiedSha256).toBe(managedDigest);
+    expect(result.current.source).toMatchObject({ kind: "single", url: "blob:managed" });
+  });
+
   it("does not request image /content or block stage for reference video and point_cloud tasks", () => {
     verifiedCalls.length = 0;
 

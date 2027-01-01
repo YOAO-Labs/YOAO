@@ -339,6 +339,11 @@ class Settings(BaseSettings):
     local_session_allowed_origins: Annotated[list[str], NoDecode] = []
     plugin_security_profile: Literal["default", "strict"] = "default"
     trusted_internal_networks: Annotated[list[str], NoDecode] = []
+    plugin_sandbox_web_enabled: bool = False
+    plugin_sandbox_desktop_enabled: bool = False
+    plugin_allow_unverified_third_party: bool = True
+    plugin_trusted_publisher_keys_json: str = ""
+    plugin_revoked_key_fingerprints: str = ""
     identity_presence_database_url: str = Field(default="", repr=False)
     identity_presence_database_url_file: str = ""
     identity_recovery_mail_key_file: str = Field(default="", repr=False, exclude=True)

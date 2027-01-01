@@ -1,28 +1,55 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { ApiError } from "../../../api/client";
 import {
+  PLUGIN_UI_HEATMAP_COLORMAPS,
+  detectClientSandboxTarget,
+  hasPluginPanelAction,
   isPluginPanelSupportedByHost,
   pluginPanelKey,
   pluginUiApi,
-  validatePluginUiView,
+  readPluginPanelContent,
+  resolveImageAnalysisTarget,
+  sameImageAnalysisTarget,
+  type Heatmap2DData,
+  type Heatmap2DStats,
+  type HeatmapColormap,
+  type PluginPanelContent,
+  type PluginUiActionTarget,
   type PluginUiActionV1,
-  type PluginUiPanelDiscoveryOut,
+  type PluginUiHostCapabilities,
+  type PluginUiImageAnalysisBinding,
+  type PluginUiPanelDiscoveryItem,
   type PluginUiProposalCommitResponse,
   type PluginUiSupportedContext,
   type PluginUiViewV1,
   type ProposalBundleV1,
   type ProposalCandidateItemV1,
+  type SandboxHeatmapDisplayDirective,
 } from "../../../api/pluginUi";
 import { nativeMaskAcceptance } from "../../../hooks/useAcceptNativeMaskCandidate";
 import type { PendingMaskCandidate } from "./useInteractiveAI";
 import { useAuthStore } from "../../../stores/authStore";
 import type { AnnotationResponse } from "../../../types";
 import { randomId } from "../../../utils/id";
-import type { WorkspaceContext } from "../layout/workbenchLayoutSnapshot";
+import {
+  MAX_PLUGIN_HOST_TAB_ORDER,
+  type WorkspaceContext,
+  type WorkspacePluginHostState,
+} from "../layout/workbenchLayoutSnapshot";
 
 const CONTEXT_REFRESH_DEBOUNCE_MS = 120;
-const NO_PANELS: readonly PluginUiPanelDiscoveryOut[] = [];
+const NO_PANELS: readonly PluginUiPanelDiscoveryItem[] = [];
 const NO_ANNOTATIONS: readonly AnnotationResponse[] = [];
+const NO_ACTION_TARGETS: readonly PluginUiActionTarget[] = [];
 
 export interface ProposalCapturedSnapshot {
   requestId: string;
@@ -36,6 +63,8 @@ export interface ProposalCapturedSnapshot {
   installationId: string;
   installationRevision: number;
   panelId: string;
+  panelTitle?: string;
+  pluginDisplayName?: string;
   method: string;
   selectedAnnotationId: string | null;
   selectedAnnotationVersion: number | null;
@@ -54,10 +83,47 @@ export interface PendingPluginProposal {
   selectionLocked?: boolean;
 }
 
+export interface HeatmapDisplayState {
+  visible: boolean;
+  colormap: HeatmapColormap;
+  opacity: number;
+}
+
+export interface ActivePluginHeatmap {
+  ownerId: string;
+  ownerPanelKey: string;
+  resultRef: string;
+  binding: PluginUiImageAnalysisBinding;
+  heatmap: Heatmap2DData;
+  stats: Heatmap2DStats;
+  summary: string | null;
+  display: HeatmapDisplayState;
+}
+
+export interface PluginImageAnalysisSessionState {
+  status: "idle" | "running" | "ready" | "error";
+  error: string | null;
+  activeResult: {
+    result_ref: string;
+    model_id: string;
+    target: Record<string, string>;
+    summary: string | null;
+    stats: Heatmap2DStats;
+  } | null;
+  display: HeatmapDisplayState | null;
+}
+
+export interface RunImageAnalysisInput {
+  model_id: string;
+  target: Record<string, string>;
+  params?: Record<string, unknown>;
+}
+
 export interface WorkbenchPluginBridgeParams {
   userId: string | undefined;
   projectId: string | undefined;
   taskId: string | undefined;
+  displayedImageSha256?: string | null;
   workspaceContext: WorkspaceContext;
   frameIndex?: number | null;
   videoSegmentId?: string | null;
@@ -65,6 +131,9 @@ export interface WorkbenchPluginBridgeParams {
   annotations?: readonly AnnotationResponse[];
   canEdit?: boolean;
   panelVisible: boolean;
+  detachedPanelKeys?: readonly string[];
+  pluginHost?: WorkspacePluginHostState;
+  onPluginHostChange?: (state: WorkspacePluginHostState) => void;
   onFocusAnnotation: (
     annotationId: string,
     frameIndex?: number | null,
@@ -77,18 +146,53 @@ export interface WorkbenchPluginBridgeParams {
   onProposalReconcile?: () => void;
 }
 
-export interface WorkbenchPluginBridgeState {
-  panelsLoading: boolean;
+export interface WorkbenchPluginBridgeState extends PluginPanelSession {
   panelsLoaded: boolean;
-  discoveryError: string | null;
-  availablePanels: readonly PluginUiPanelDiscoveryOut[];
+  availablePanels: readonly PluginUiPanelDiscoveryItem[];
   hasAvailablePanels: boolean;
   selectedPanelKey: string | null;
-  activePanel: PluginUiPanelDiscoveryOut | null;
+  previewCandidates: readonly ProposalCandidateItemV1[];
+  activeHeatmaps: readonly ActivePluginHeatmap[];
+  sharedContext: PluginSessionContext;
+  selectPanel: (key: string) => void;
+}
+
+interface PluginHostArbiter {
+  slot: { owner: string; proposal: PendingPluginProposal | null } | null;
+  claim: (id: string) => boolean;
+  update: (id: string, next: SetStateAction<PendingPluginProposal | null>) => void;
+  beginNavigation: (id: string, controller: AbortController) => boolean;
+  heatmaps: ReadonlyMap<string, ActivePluginHeatmap>;
+  setHeatmap: (id: string, next: ActivePluginHeatmap | null) => void;
+  updateHeatmapDisplay: (id: string, resultRef: string, display: HeatmapDisplayState) => boolean;
+}
+
+interface PluginSessionContext {
+  params: WorkbenchPluginBridgeParams;
+  authSession: string | null;
+  discoveryScope: string;
+  hostCapabilities: PluginUiHostCapabilities | null;
+  refreshDiscovery: () => Promise<void>;
+  panelsLoading: boolean;
+  discoveryError: string | null;
+  arbiter: PluginHostArbiter;
+}
+
+export interface PluginPanelSession {
+  activePanel: PluginUiPanelDiscoveryItem | null;
+  panelsLoading: boolean;
+  discoveryError: string | null;
+  hostCapabilities: PluginUiHostCapabilities | null;
   activePanelSupported: boolean;
   canPropose: boolean;
   sessionKey: string;
+  sessionEpoch: number;
   view: PluginUiViewV1 | null;
+  sandboxScriptSource: string | null;
+  sandboxScriptLoading: boolean;
+  sandboxScriptError: string | null;
+  sandboxContextPayload: Record<string, unknown> | null;
+  sandboxActionTargets: readonly PluginUiActionTarget[];
   loading: boolean;
   error: string | null;
   actionNotice: string | null;
@@ -98,8 +202,7 @@ export interface WorkbenchPluginBridgeState {
   proposalError: string | null;
   proposalNotice: string | null;
   pendingProposal: PendingPluginProposal | null;
-  previewCandidates: readonly ProposalCandidateItemV1[];
-  selectPanel: (key: string) => void;
+  proposalBlocked: boolean;
   refreshDiscovery: () => Promise<void>;
   retryCurrentPanel: () => void;
   invokeRpc: (method: string, input?: Record<string, unknown>) => void;
@@ -110,6 +213,10 @@ export interface WorkbenchPluginBridgeState {
   clearProposalCandidateSelection: () => void;
   confirmProposal: () => Promise<void>;
   discardProposal: () => void;
+  imageAnalysisState: PluginImageAnalysisSessionState | null;
+  runImageAnalysis: (input: RunImageAnalysisInput) => Promise<void>;
+  updateHeatmapDisplay: (directive: SandboxHeatmapDisplayDirective | null) => void;
+  clearHeatmap: () => void;
 }
 
 function isSupportedContext(ctx: WorkspaceContext): ctx is PluginUiSupportedContext {
@@ -121,15 +228,21 @@ function isSupportedContext(ctx: WorkspaceContext): ctx is PluginUiSupportedCont
   );
 }
 
+function matchesImageVersion(version: string, sha256: string): boolean {
+  return version.slice(0, 64) === sha256 && /^:r\d+$/.test(version.slice(64));
+}
+
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError";
 }
 
-function formatBridgeError(err: unknown): {
+interface PanelFailure {
   message: string;
   isRevisionConflict: boolean;
   isRevoked: boolean;
-} {
+}
+
+function formatBridgeError(err: unknown): PanelFailure {
   if (err instanceof ApiError) {
     if (err.status === 409) {
       const code = err.code;
@@ -146,7 +259,7 @@ function formatBridgeError(err: unknown): {
         isRevoked: true,
       };
     }
-    if (err.status === 403) {
+    if (err.status === 401 || err.status === 403) {
       return {
         message: err.message || "当前账号或项目无权调用该插件面板。",
         isRevisionConflict: false,
@@ -202,73 +315,361 @@ function extractErrorReason(err: unknown): string | null {
   return null;
 }
 
+function usePluginHostArbiter(): PluginHostArbiter {
+  const owner = useRef<string | null>(null);
+  const navigation = useRef<AbortController | null>(null);
+  const [slot, setSlot] = useState<PluginHostArbiter["slot"]>(null);
+  const claim = useCallback((id: string) => {
+    if (owner.current !== null && owner.current !== id) return false;
+    navigation.current?.abort();
+    owner.current = id;
+    setSlot({ owner: id, proposal: null });
+    return true;
+  }, []);
+  const update = useCallback((id: string, next: SetStateAction<PendingPluginProposal | null>) => {
+    if (owner.current !== id) return;
+    if (next === null) {
+      owner.current = null;
+      setSlot(null);
+      return;
+    }
+    setSlot((prev) => {
+      if (prev?.owner !== id) return prev;
+      const proposal = typeof next === "function" ? next(prev.proposal) : next;
+      return proposal === prev.proposal ? prev : { owner: id, proposal };
+    });
+  }, []);
+
+  const [heatmaps, setHeatmaps] = useState<ReadonlyMap<string, ActivePluginHeatmap>>(
+    () => new Map(),
+  );
+  const setHeatmap = useCallback((id: string, next: ActivePluginHeatmap | null) => {
+    setHeatmaps((prev) => {
+      if (next === null) {
+        if (!prev.has(id)) return prev;
+        const copy = new Map(prev);
+        copy.delete(id);
+        return copy;
+      }
+      const copy = new Map(prev);
+      copy.set(id, next);
+      return copy;
+    });
+  }, []);
+  const updateHeatmapDisplay = useCallback(
+    (id: string, resultRef: string, display: HeatmapDisplayState) => {
+      let updated = false;
+      setHeatmaps((prev) => {
+        const current = prev.get(id);
+        if (!current || current.resultRef !== resultRef) return prev;
+        updated = true;
+        if (
+          current.display.visible === display.visible &&
+          current.display.colormap === display.colormap &&
+          current.display.opacity === display.opacity
+        ) {
+          return prev;
+        }
+        const copy = new Map(prev);
+        copy.set(id, { ...current, display });
+        return copy;
+      });
+      return updated;
+    },
+    [],
+  );
+
+  const beginNavigation = useCallback((id: string, controller: AbortController) => {
+    if (owner.current !== null && owner.current !== id) return false;
+    navigation.current?.abort();
+    navigation.current = controller;
+    return true;
+  }, []);
+  return {
+    slot,
+    claim,
+    update,
+    beginNavigation,
+    heatmaps,
+    setHeatmap,
+    updateHeatmapDisplay,
+  };
+}
+
 export function useWorkbenchPluginBridge(
   params: WorkbenchPluginBridgeParams,
 ): WorkbenchPluginBridgeState {
+  const { userId, projectId, workspaceContext, detachedPanelKeys, pluginHost, onPluginHostChange } =
+    params;
+  const authSession = useAuthStore((state) => state.sessionId);
+  const discoveryScope = JSON.stringify([authSession, userId, projectId, workspaceContext]);
+  const [discovered, setDiscovered] = useState<{
+    scope: string;
+    panels: PluginUiPanelDiscoveryItem[];
+    hostCapabilities: PluginUiHostCapabilities | null;
+  } | null>(null);
+  const allPanels = discovered?.scope === discoveryScope ? discovered.panels : NO_PANELS;
+  const hostCapabilities =
+    discovered?.scope === discoveryScope ? discovered.hostCapabilities : null;
+  const [panelsLoading, setPanelsLoading] = useState(false);
+  const [panelsLoaded, setPanelsLoaded] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const [localSelection, setLocalSelection] = useState<{ scope: string; key: string } | null>(null);
+  const discoveryAbortRef = useRef<AbortController | null>(null);
+
+  const refreshDiscovery = useCallback(async () => {
+    if (useAuthStore.getState().sessionId !== authSession) return;
+    discoveryAbortRef.current?.abort();
+
+    if (!userId || !projectId || !isSupportedContext(workspaceContext)) {
+      setDiscovered(null);
+      setPanelsLoading(false);
+      setPanelsLoaded(true);
+      setDiscoveryError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    discoveryAbortRef.current = controller;
+    setPanelsLoading(true);
+    setDiscoveryError(null);
+    try {
+      const response = await pluginUiApi.listPanels(projectId, { signal: controller.signal });
+      if (controller.signal.aborted || useAuthStore.getState().sessionId !== authSession) return;
+      setDiscovered((previous) => {
+        const byKey = new Map(
+          previous?.scope === discoveryScope
+            ? previous.panels.map((panel) => [pluginPanelKey(panel), panel] as const)
+            : [],
+        );
+        const panels = response.panels.map((panel) => {
+          const previousPanel = byKey.get(pluginPanelKey(panel));
+          if (
+            !previousPanel ||
+            previousPanel.installation_revision !== panel.installation_revision
+          ) {
+            return panel;
+          }
+          const prior = previousPanel.image_analysis;
+          return replaceEqualDeep(prior, panel.image_analysis) === prior ? previousPanel : panel;
+        });
+        return {
+          scope: discoveryScope,
+          panels,
+          hostCapabilities: response.host_capabilities ?? null,
+        };
+      });
+      setPanelsLoaded(true);
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted) return;
+      if (formatBridgeError(err).isRevoked) setDiscovered(null);
+      setPanelsLoaded(true);
+      setDiscoveryError(err instanceof Error ? err.message : "获取可用插件面板失败");
+    } finally {
+      if (discoveryAbortRef.current === controller) {
+        discoveryAbortRef.current = null;
+        setPanelsLoading(false);
+      }
+    }
+  }, [authSession, discoveryScope, projectId, userId, workspaceContext]);
+
+  useLayoutEffect(() => {
+    setDiscovered(null);
+    setPanelsLoaded(false);
+    void refreshDiscovery();
+    return () => {
+      discoveryAbortRef.current?.abort();
+      discoveryAbortRef.current = null;
+    };
+  }, [refreshDiscovery]);
+
+  const tabOrder = pluginHost?.tabOrder;
+  const availablePanels = useMemo(() => {
+    if (!isSupportedContext(workspaceContext)) return NO_PANELS;
+    const panels: PluginUiPanelDiscoveryItem[] = [];
+    for (const panel of allPanels) {
+      if (!panel.contexts.includes(workspaceContext)) continue;
+      if (panel.image_analysis && workspaceContext.endsWith(":video")) {
+        if (panel.methods?.length) panels.push({ ...panel, image_analysis: null });
+      } else {
+        panels.push(panel);
+      }
+    }
+    if (!tabOrder?.length) return panels;
+    const order = new Map(tabOrder.map((key, index) => [key, index]));
+    return panels.sort(
+      (a, b) =>
+        (order.get(pluginPanelKey(a)) ?? order.size) - (order.get(pluginPanelKey(b)) ?? order.size),
+    );
+  }, [allPanels, tabOrder, workspaceContext]);
+
+  const detachedKeySet = useMemo(() => new Set(detachedPanelKeys ?? []), [detachedPanelKeys]);
+
+  const sharedHostPanels = useMemo(
+    () => availablePanels.filter((panel) => !detachedKeySet.has(pluginPanelKey(panel))),
+    [availablePanels, detachedKeySet],
+  );
+
+  const preferredKey =
+    !onPluginHostChange && localSelection?.scope === discoveryScope
+      ? localSelection.key
+      : pluginHost?.activePanelKey;
+  const activePanel =
+    sharedHostPanels.find((panel) => pluginPanelKey(panel) === preferredKey) ??
+    sharedHostPanels[0] ??
+    null;
+  const selectPanel = useCallback(
+    (key: string) => {
+      if (!sharedHostPanels.some((panel) => pluginPanelKey(panel) === key)) return;
+      if (!onPluginHostChange) {
+        setLocalSelection({ scope: discoveryScope, key });
+        return;
+      }
+      const ordered = new Set(tabOrder);
+      for (const panel of availablePanels) {
+        if (ordered.size >= MAX_PLUGIN_HOST_TAB_ORDER) break;
+        ordered.add(pluginPanelKey(panel));
+      }
+      onPluginHostChange({ activePanelKey: key, tabOrder: [...ordered] });
+    },
+    [availablePanels, discoveryScope, onPluginHostChange, sharedHostPanels, tabOrder],
+  );
+
+  const arbiter = usePluginHostArbiter();
+  const sharedContext = {
+    params,
+    authSession,
+    discoveryScope,
+    hostCapabilities,
+    panelsLoading,
+    discoveryError,
+    refreshDiscovery,
+    arbiter,
+  };
+  const session = usePluginPanelSession(sharedContext, activePanel, params.panelVisible);
+  const pendingProposal = arbiter.slot?.proposal ?? null;
+  const previewCandidates = useMemo(() => {
+    if (pendingProposal?.bundle.kind !== "propose_candidates") return [];
+    const selected = new Set(pendingProposal.selectedCandidateIds);
+    return pendingProposal.bundle.candidates.filter(
+      (item) => item.geometry.type !== "native_mask_ref" && selected.has(item.id),
+    );
+  }, [pendingProposal]);
+  const activeHeatmaps = useMemo(() => {
+    const sha256 = params.displayedImageSha256;
+    if (!sha256 || !params.workspaceContext.endsWith(":image")) return [];
+    return Array.from(arbiter.heatmaps.values()).filter(
+      ({ binding, display }) =>
+        display.visible &&
+        binding.project_id === params.projectId &&
+        binding.task_id === params.taskId &&
+        matchesImageVersion(binding.image_version, sha256),
+    );
+  }, [
+    arbiter.heatmaps,
+    params.displayedImageSha256,
+    params.projectId,
+    params.taskId,
+    params.workspaceContext,
+  ]);
+  return {
+    ...session,
+    panelsLoaded,
+    availablePanels,
+    hasAvailablePanels: availablePanels.length > 0,
+    selectedPanelKey: activePanel ? pluginPanelKey(activePanel) : null,
+    selectPanel,
+    sharedContext,
+    pendingProposal,
+    previewCandidates,
+    activeHeatmaps,
+  };
+}
+
+export function usePluginPanelSession(
+  context: PluginSessionContext,
+  activePanel: PluginUiPanelDiscoveryItem | null,
+  panelVisible: boolean,
+): PluginPanelSession {
+  const { params, authSession, discoveryScope, hostCapabilities, refreshDiscovery, arbiter } =
+    context;
   const {
     userId,
     projectId,
     taskId,
+    displayedImageSha256,
     workspaceContext,
     frameIndex,
     videoSegmentId,
     selectedAnnotationIds,
     annotations = NO_ANNOTATIONS,
     canEdit = false,
-    panelVisible,
-    onFocusAnnotation,
-    onSeekFrame,
     nativeMask,
     onNativeMaskAccepted,
     onProposalCommitted,
     onProposalConflict,
     onProposalReconcile,
   } = params;
-
-  const authSession = useAuthStore((state) => state.sessionId);
-  const latestUser = useRef(userId);
+  const latestParams = useRef(params);
   useLayoutEffect(() => {
-    latestUser.current = userId;
-  }, [userId]);
-  const discoveryScope = JSON.stringify([authSession, userId, projectId, workspaceContext]);
-  const [discovered, setDiscovered] = useState<{
-    scope: string;
-    panels: PluginUiPanelDiscoveryOut[];
-  } | null>(null);
-  const allPanels = discovered?.scope === discoveryScope ? discovered.panels : NO_PANELS;
-  const [panelsLoading, setPanelsLoading] = useState(false);
-  const [panelsLoaded, setPanelsLoaded] = useState(false);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const [selectedPanelKey, setSelectedPanelKey] = useState<string | null>(null);
+    latestParams.current = params;
+  }, [params]);
 
-  const [view, setView] = useState<PluginUiViewV1 | null>(null);
+  const [response, setResponse] = useState<{ key: string; content: PluginPanelContent } | null>(
+    null,
+  );
+  const contentRef = useRef<PluginPanelContent | null>(null);
+  const [script, setScript] = useState<{ key: string; source: string } | null>(null);
+  const scriptReady = useRef(false);
+  const [sandboxScriptLoading, setSandboxScriptLoading] = useState(false);
+  const [sandboxScriptError, setSandboxScriptError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PanelFailure | null>(null);
+  const revisionStale = failure?.isRevisionConflict ?? false;
   const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [revisionStale, setRevisionStale] = useState(false);
   const [sessionEpoch, setSessionEpoch] = useState(0);
 
   const [proposalLoading, setProposalLoading] = useState(false);
   const [proposalCommitting, setProposalCommitting] = useState(false);
   const [proposalError, setProposalError] = useState<string | null>(null);
   const [proposalNotice, setProposalNotice] = useState<string | null>(null);
-  const [pendingProposal, setPendingProposal] = useState<PendingPluginProposal | null>(null);
+  const owner = useId();
+  const {
+    slot,
+    claim,
+    update,
+    beginNavigation,
+    heatmaps,
+    setHeatmap,
+    updateHeatmapDisplay: updateArbiterHeatmapDisplay,
+  } = arbiter;
+  const proposalBlocked = slot !== null && slot.owner !== owner;
+  const pendingProposal = slot?.owner === owner ? slot.proposal : null;
+  const setPendingProposal = useCallback(
+    (next: SetStateAction<PendingPluginProposal | null>) => update(owner, next),
+    [owner, update],
+  );
+  const ownedHeatmap = heatmaps.get(owner) ?? null;
+  const [analysisStatus, setAnalysisStatus] = useState<"idle" | "running" | "ready" | "error">(
+    "idle",
+  );
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
-  const discoveryAbortRef = useRef<AbortController | null>(null);
-  const discoveryGenRef = useRef(0);
   const rpcAbortRef = useRef<AbortController | null>(null);
+  const actionAbortRef = useRef<AbortController | null>(null);
   const proposalAbortRef = useRef<AbortController | null>(null);
+  const analysisAbortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sessionGenRef = useRef(0);
   const proposalReqGenRef = useRef(0);
   const lastImmediateSessionRef = useRef<string | null>(null);
-
   const editGenerationRef = useRef(0);
   const navigationEpochRef = useRef(0);
   const lastAnnotationsFpRef = useRef<string | null>(null);
   const lastNavigationKeyRef = useRef<string | null>(null);
   const pendingProposalRef = useRef<PendingPluginProposal | null>(null);
-  pendingProposalRef.current = pendingProposal;
+  useLayoutEffect(() => {
+    pendingProposalRef.current = pendingProposal;
+  }, [pendingProposal]);
   const proposalInFlightRef = useRef(false);
   const committingProposalRef = useRef<PendingPluginProposal | null>(null);
 
@@ -281,54 +682,14 @@ export function useWorkbenchPluginBridge(
     [selectedIdsKey],
   );
   const primarySelectedAnnotationId = selectedAnnotationIds[0];
-
   const primarySelectedAnnotation = useMemo(() => {
     if (!primarySelectedAnnotationId) return null;
     return annotations.find((ann) => ann.id === primarySelectedAnnotationId) ?? null;
   }, [annotations, primarySelectedAnnotationId]);
 
-  const availablePanels = useMemo(() => {
-    if (!isSupportedContext(workspaceContext)) return [] as PluginUiPanelDiscoveryOut[];
-    return allPanels.filter(
-      (panel) => Array.isArray(panel.contexts) && panel.contexts.includes(workspaceContext),
-    );
-  }, [allPanels, workspaceContext]);
-
-  const hasAvailablePanels = availablePanels.length > 0;
-
-  const effectiveSelectedKey = useMemo(() => {
-    if (!availablePanels.length) return null;
-    if (
-      selectedPanelKey &&
-      availablePanels.some((panel) => pluginPanelKey(panel) === selectedPanelKey)
-    ) {
-      return selectedPanelKey;
-    }
-    return pluginPanelKey(availablePanels[0]);
-  }, [availablePanels, selectedPanelKey]);
-
-  const activePanel = useMemo(() => {
-    if (!effectiveSelectedKey) return null;
-    return availablePanels.find((panel) => pluginPanelKey(panel) === effectiveSelectedKey) ?? null;
-  }, [availablePanels, effectiveSelectedKey]);
-
   const activePanelSupported = useMemo(
-    () => (activePanel ? isPluginPanelSupportedByHost(activePanel) : false),
-    [activePanel],
-  );
-
-  const canPropose = Boolean(
-    canEdit &&
-    workspaceContext.startsWith("annotate:") &&
-    panelVisible &&
-    activePanel &&
-    activePanelSupported &&
-    (activePanel.proposal_methods?.length ?? 0) > 0,
-  );
-
-  const annotationsFingerprint = useMemo(
-    () => (canPropose ? buildAnnotationsFingerprint(annotations) : null),
-    [annotations, canPropose],
+    () => (activePanel ? isPluginPanelSupportedByHost(activePanel, hostCapabilities) : false),
+    [activePanel, hostCapabilities],
   );
 
   const activePanelIdentityKey = useMemo(() => {
@@ -341,6 +702,34 @@ export function useWorkbenchPluginBridge(
       activePanel.panel_id,
     ].join(":");
   }, [activePanel, discoveryScope, projectId, taskId, userId]);
+
+  const sessionKey = `${owner}:${sessionEpoch}`;
+  const contextKey = JSON.stringify([
+    activePanelIdentityKey,
+    videoSegmentId,
+    frameIndex,
+    selectedIdsKey,
+    primarySelectedAnnotationId,
+  ]);
+  const enabled = Boolean(panelVisible && activePanelSupported && activePanelIdentityKey);
+  const content = enabled && response?.key === contextKey ? response.content : null;
+  const sandboxScriptSource =
+    enabled && script?.key === activePanelIdentityKey ? script.source : null;
+  const canPropose = Boolean(
+    enabled &&
+    canEdit &&
+    !revisionStale &&
+    !failure?.isRevoked &&
+    workspaceContext.startsWith("annotate:") &&
+    !content?.context.startsWith("review:") &&
+    activePanel?.renderer === "declarative" &&
+    (activePanel.proposal_methods?.length ?? 0) > 0,
+  );
+
+  const annotationsFingerprint = useMemo(
+    () => (canPropose ? buildAnnotationsFingerprint(annotations) : null),
+    [annotations, canPropose],
+  );
 
   const liveNavigationKey = useMemo(
     () =>
@@ -370,28 +759,82 @@ export function useWorkbenchPluginBridge(
     ],
   );
 
-  const invalidateProposalState = useCallback((staleNotice: string | null) => {
-    proposalReqGenRef.current += 1;
-    proposalInFlightRef.current = false;
-    committingProposalRef.current = null;
-    pendingProposalRef.current = null;
-    if (proposalAbortRef.current) {
-      proposalAbortRef.current.abort();
-      proposalAbortRef.current = null;
+  const proposalScope = useMemo(
+    () => ({ liveNavigationKey, canPropose }),
+    [canPropose, liveNavigationKey],
+  );
+  const currentProposalScope = useRef<typeof proposalScope | null>(null);
+  useLayoutEffect(() => {
+    currentProposalScope.current = proposalScope;
+    return () => {
+      currentProposalScope.current = null;
+    };
+  }, [proposalScope]);
+
+  const invalidateProposalState = useCallback(
+    (staleNotice: string | null) => {
+      proposalReqGenRef.current += 1;
+      proposalInFlightRef.current = false;
+      committingProposalRef.current = null;
+      pendingProposalRef.current = null;
+      if (proposalAbortRef.current) {
+        proposalAbortRef.current.abort();
+        proposalAbortRef.current = null;
+      }
+      setProposalLoading(false);
+      setProposalCommitting(false);
+      setPendingProposal(null);
+      setProposalError(null);
+      setProposalNotice(staleNotice);
+    },
+    [setPendingProposal],
+  );
+
+  const clearHeatmap = useCallback(() => {
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
+    setHeatmap(owner, null);
+    setAnalysisStatus("idle");
+    setAnalysisError(null);
+  }, [owner, setHeatmap]);
+
+  const analysisScope = useMemo(() => {
+    if (
+      !content ||
+      !activePanel?.image_analysis ||
+      context.discoveryError ||
+      !workspaceContext.endsWith(":image") ||
+      !displayedImageSha256 ||
+      !/^[0-9a-f]{64}$/.test(displayedImageSha256)
+    ) {
+      return null;
     }
-    setProposalLoading(false);
-    setProposalCommitting(false);
-    setPendingProposal(null);
-    setProposalError(null);
-    setProposalNotice(staleNotice);
-  }, []);
+    return { content, spec: activePanel.image_analysis, sha256: displayedImageSha256, sessionKey };
+  }, [
+    activePanel?.image_analysis,
+    content,
+    context.discoveryError,
+    displayedImageSha256,
+    sessionKey,
+    workspaceContext,
+  ]);
+  const currentAnalysisScope = useRef<typeof analysisScope>(null);
+  useLayoutEffect(() => {
+    if (!analysisScope) return;
+    currentAnalysisScope.current = analysisScope;
+    return () => {
+      currentAnalysisScope.current = null;
+      clearHeatmap();
+    };
+  }, [analysisScope, clearHeatmap]);
 
   useLayoutEffect(
     () => () => {
       proposalReqGenRef.current += 1;
       proposalAbortRef.current?.abort();
+      setPendingProposal(null);
     },
-    [],
+    [setPendingProposal],
   );
 
   useLayoutEffect(() => {
@@ -431,254 +874,167 @@ export function useWorkbenchPluginBridge(
     }
   }, [canPropose, invalidateProposalState]);
 
+  const cancelRequests = useCallback(() => {
+    contentRef.current = null;
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    rpcAbortRef.current?.abort();
+    rpcAbortRef.current = null;
+    actionAbortRef.current?.abort();
+    actionAbortRef.current = null;
+  }, []);
+
   const invalidateRpcSession = useCallback(
-    (clearView: boolean) => {
-      sessionGenRef.current += 1;
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      if (rpcAbortRef.current) {
-        rpcAbortRef.current.abort();
-        rpcAbortRef.current = null;
-      }
+    (retire: boolean) => {
+      cancelRequests();
+      setResponse(null);
       setLoading(false);
       setActionNotice(null);
-      if (clearView) {
+      setFailure(null);
+      setSandboxScriptLoading(false);
+      setSandboxScriptError(null);
+      if (retire) {
         invalidateProposalState(null);
-        setView(null);
-        setError(null);
-        setRevisionStale(false);
+        clearHeatmap();
+        scriptReady.current = false;
+        setScript(null);
         setSessionEpoch((prev) => prev + 1);
       }
     },
-    [invalidateProposalState],
+    [cancelRequests, clearHeatmap, invalidateProposalState],
   );
 
-  const refreshDiscovery = useCallback(async () => {
-    if (useAuthStore.getState().sessionId !== authSession) return;
-    if (discoveryAbortRef.current) {
-      discoveryAbortRef.current.abort();
-      discoveryAbortRef.current = null;
-    }
-    discoveryGenRef.current += 1;
-    const gen = discoveryGenRef.current;
-
-    if (!userId || !projectId || !isSupportedContext(workspaceContext)) {
-      setDiscovered(null);
-      setPanelsLoading(false);
-      setPanelsLoaded(true);
-      setDiscoveryError(null);
-      return;
-    }
-
-    const controller = new AbortController();
-    discoveryAbortRef.current = controller;
-    setPanelsLoading(true);
-    setDiscoveryError(null);
-
-    try {
-      const response = await pluginUiApi.listPanels(projectId, { signal: controller.signal });
-      if (
-        discoveryGenRef.current !== gen ||
-        controller.signal.aborted ||
-        useAuthStore.getState().sessionId !== authSession
-      )
-        return;
-      const items = Array.isArray(response?.panels) ? response.panels : [];
-      setDiscovered({ scope: discoveryScope, panels: items });
-      setPanelsLoaded(true);
-    } catch (err) {
-      if (isAbortError(err) || controller.signal.aborted || discoveryGenRef.current !== gen) return;
-      setDiscovered(null);
-      setPanelsLoaded(true);
-      setDiscoveryError(err instanceof Error ? err.message : "获取可用插件面板失败");
-    } finally {
-      if (discoveryGenRef.current === gen) {
-        if (discoveryAbortRef.current === controller) {
-          discoveryAbortRef.current = null;
-        }
-        setPanelsLoading(false);
+  const failRequest = useCallback(
+    (formatted: PanelFailure, scriptFailed = false) => {
+      const denied = formatted.isRevoked || formatted.isRevisionConflict;
+      invalidateRpcSession(denied);
+      if (denied) void refreshDiscovery();
+      if (scriptFailed && !formatted.isRevisionConflict) {
+        setSandboxScriptError(formatted.message);
+      } else {
+        setFailure(formatted);
       }
-    }
-  }, [authSession, discoveryScope, projectId, userId, workspaceContext]);
+    },
+    [invalidateRpcSession, refreshDiscovery],
+  );
 
-  useLayoutEffect(() => {
-    invalidateRpcSession(true);
-    setDiscovered(null);
-    setPanelsLoaded(false);
-    void refreshDiscovery();
-    return () => {
-      if (discoveryAbortRef.current) {
-        discoveryAbortRef.current.abort();
-        discoveryAbortRef.current = null;
-      }
-    };
-  }, [invalidateRpcSession, refreshDiscovery]);
-
-  const sessionKey = useMemo(() => {
-    if (!userId || !projectId || !taskId || !activePanel) {
-      return `none:${sessionEpoch}`;
-    }
-    return [
-      userId,
-      projectId,
-      taskId,
-      workspaceContext,
-      activePanel.installation_id,
-      String(activePanel.installation_revision),
-      activePanel.panel_id,
-      String(sessionEpoch),
-    ].join(":");
-  }, [activePanel, projectId, sessionEpoch, taskId, userId, workspaceContext]);
-
-  const dispatchRpc = useCallback(
-    async (
-      panel: PluginUiPanelDiscoveryOut,
-      method: string,
+  const readContent = useCallback(
+    (
+      panel: PluginUiPanelDiscoveryItem,
+      method: string | null,
       input: Record<string, unknown>,
-      gen: number,
+      signal: AbortSignal,
+    ) => {
+      if (!projectId || !taskId) throw new Error("当前任务不可用。");
+      const isVideo = workspaceContext.endsWith(":video");
+      return readPluginPanelContent(
+        projectId,
+        panel,
+        {
+          task_id: taskId,
+          panel_id: panel.panel_id,
+          installation_revision: panel.installation_revision,
+          ...(isVideo && typeof frameIndex === "number" ? { frame_index: frameIndex } : {}),
+          ...(isVideo && videoSegmentId ? { video_segment_id: videoSegmentId } : {}),
+          selected_annotation_ids: selectedIdsNormalized,
+        },
+        method,
+        input,
+        signal,
+      );
+    },
+    [frameIndex, projectId, selectedIdsNormalized, taskId, videoSegmentId, workspaceContext],
+  );
+
+  const dispatchPanel = useCallback(
+    async (
+      method: string | null = activePanel?.initial_method ?? null,
+      input: Record<string, unknown> = {},
     ) => {
       if (
+        !enabled ||
+        !activePanel ||
+        !activePanelIdentityKey ||
         !projectId ||
-        !taskId ||
-        sessionGenRef.current !== gen ||
         useAuthStore.getState().sessionId !== authSession
       )
         return;
-      if (rpcAbortRef.current) {
-        rpcAbortRef.current.abort();
-      }
       const controller = new AbortController();
       rpcAbortRef.current = controller;
+      const current = () =>
+        !controller.signal.aborted && useAuthStore.getState().sessionId === authSession;
       setLoading(true);
-      setError(null);
-      setActionNotice(null);
-      setRevisionStale(false);
-
-      const isVideo = workspaceContext.endsWith(":video");
+      let fetchingScript = false;
       try {
-        const res = await pluginUiApi.invokeRpc(
-          projectId,
-          panel.installation_id,
-          method,
-          {
-            task_id: taskId,
-            panel_id: panel.panel_id,
-            installation_revision: panel.installation_revision,
-            ...(isVideo && typeof frameIndex === "number" ? { frame_index: frameIndex } : {}),
-            ...(isVideo && videoSegmentId ? { video_segment_id: videoSegmentId } : {}),
-            selected_annotation_ids: selectedIdsNormalized,
-            input,
-          },
-          { signal: controller.signal },
-        );
-        if (
-          sessionGenRef.current !== gen ||
-          controller.signal.aborted ||
-          useAuthStore.getState().sessionId !== authSession
-        )
-          return;
-
-        const checked = validatePluginUiView(res?.view, panel.methods ?? []);
-        if (!checked.ok) {
-          setView(null);
-          setError(`插件返回了不兼容的视图，已阻止渲染与动作执行：${checked.error}`);
-          return;
-        }
-        setView(checked.view);
-        setError(null);
-      } catch (err) {
-        if (isAbortError(err) || controller.signal.aborted || sessionGenRef.current !== gen) return;
-        const formatted = formatBridgeError(err);
-        setError(formatted.message);
-        if (formatted.isRevoked) {
-          setView(null);
-          invalidateProposalState(null);
-          setSessionEpoch((prev) => prev + 1);
-          void refreshDiscovery();
-        } else if (formatted.isRevisionConflict) {
-          setView(null);
-          invalidateProposalState(null);
-          setRevisionStale(true);
-          setSessionEpoch((prev) => prev + 1);
-          void refreshDiscovery();
-        }
-      } finally {
-        if (sessionGenRef.current === gen) {
-          if (rpcAbortRef.current === controller) {
-            rpcAbortRef.current = null;
+        if (activePanel.renderer === "webview" && !scriptReady.current) {
+          fetchingScript = true;
+          setSandboxScriptLoading(true);
+          const { scriptSource, sha256 } = await pluginUiApi.fetchPanelScript(
+            projectId,
+            activePanel.installation_id,
+            activePanel.panel_id,
+            {
+              installation_revision: activePanel.installation_revision,
+              target: detectClientSandboxTarget(),
+            },
+            { signal: controller.signal },
+          );
+          if (!current()) return;
+          if (sha256 !== activePanel.sandbox?.sha256) {
+            throw new Error("插件脚本摘要校验失败，已阻止加载。");
           }
+          scriptReady.current = true;
+          setScript({ key: activePanelIdentityKey, source: scriptSource });
+          setSandboxScriptLoading(false);
+          fetchingScript = false;
+        }
+        const result = await readContent(activePanel, method, input, controller.signal);
+        if (!current()) return;
+        contentRef.current = result;
+        setResponse({ key: contextKey, content: result });
+      } catch (err) {
+        if (current() && !isAbortError(err)) failRequest(formatBridgeError(err), fetchingScript);
+      } finally {
+        if (rpcAbortRef.current === controller) {
+          rpcAbortRef.current = null;
           setLoading(false);
+          setSandboxScriptLoading(false);
         }
       }
     },
     [
+      activePanel,
+      activePanelIdentityKey,
       authSession,
-      frameIndex,
-      invalidateProposalState,
+      contextKey,
+      enabled,
+      failRequest,
       projectId,
-      refreshDiscovery,
-      selectedIdsNormalized,
-      taskId,
-      videoSegmentId,
-      workspaceContext,
+      readContent,
     ],
   );
 
   useLayoutEffect(() => {
-    if (!panelVisible || !activePanel || !taskId || !projectId || !userId) {
+    if (!enabled) {
       invalidateRpcSession(true);
       lastImmediateSessionRef.current = null;
       return;
     }
-    if (!activePanelSupported) {
-      invalidateRpcSession(true);
-      lastImmediateSessionRef.current = null;
-      return;
-    }
-
     const identityChanged = lastImmediateSessionRef.current !== activePanelIdentityKey;
     lastImmediateSessionRef.current = activePanelIdentityKey;
     invalidateRpcSession(identityChanged);
-    const gen = sessionGenRef.current;
-
-    const delayMs = identityChanged ? 0 : CONTEXT_REFRESH_DEBOUNCE_MS;
-    if (delayMs === 0) {
-      void dispatchRpc(activePanel, activePanel.initial_method, {}, gen);
+    if (identityChanged) {
+      void dispatchPanel();
     } else {
       debounceTimerRef.current = setTimeout(() => {
         debounceTimerRef.current = null;
-        if (sessionGenRef.current !== gen) return;
-        void dispatchRpc(activePanel, activePanel.initial_method, {}, gen);
-      }, delayMs);
+        void dispatchPanel();
+      }, CONTEXT_REFRESH_DEBOUNCE_MS);
     }
-
-    return () => {
-      sessionGenRef.current += 1;
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
-      if (rpcAbortRef.current) {
-        rpcAbortRef.current.abort();
-        rpcAbortRef.current = null;
-      }
-    };
-  }, [
-    activePanel,
-    activePanelIdentityKey,
-    activePanelSupported,
-    dispatchRpc,
-    frameIndex,
-    invalidateRpcSession,
-    panelVisible,
-    projectId,
-    selectedIdsKey,
-    taskId,
-    userId,
-    videoSegmentId,
-  ]);
+    return cancelRequests;
+  }, [activePanelIdentityKey, cancelRequests, dispatchPanel, enabled, invalidateRpcSession]);
 
   const isSnapshotStillFresh = useCallback(
     (snap: ProposalCapturedSnapshot): boolean => {
@@ -739,7 +1095,11 @@ export function useWorkbenchPluginBridge(
 
   const requestProposal = useCallback(
     async (method: string, input: Record<string, unknown> = {}) => {
-      if (useAuthStore.getState().sessionId !== authSession) return;
+      if (
+        currentProposalScope.current !== proposalScope ||
+        useAuthStore.getState().sessionId !== authSession
+      )
+        return;
       if (!canPropose || !activePanel || !userId || !projectId || !taskId) {
         setProposalError("当前上下文不支持发起写提案。");
         return;
@@ -752,7 +1112,7 @@ export function useWorkbenchPluginBridge(
         setProposalError(`提案方法 ${method} 未获当前面板授权。`);
         return;
       }
-      if (pendingProposalRef.current?.selectionLocked) return;
+      if (pendingProposalRef.current?.selectionLocked || !claim(owner)) return;
 
       if (proposalAbortRef.current) {
         proposalAbortRef.current.abort();
@@ -779,6 +1139,8 @@ export function useWorkbenchPluginBridge(
         installationId: activePanel.installation_id,
         installationRevision: activePanel.installation_revision,
         panelId: activePanel.panel_id,
+        panelTitle: activePanel.title,
+        pluginDisplayName: activePanel.plugin_display_name,
         method,
         selectedAnnotationId: primarySelectedAnnotation?.id ?? null,
         selectedAnnotationVersion: primarySelectedAnnotation?.version ?? null,
@@ -793,7 +1155,7 @@ export function useWorkbenchPluginBridge(
       setProposalLoading(true);
       setProposalError(null);
       setProposalNotice(null);
-      setPendingProposal(null);
+      let accepted = false;
 
       try {
         const res = await pluginUiApi.invokeProposal(
@@ -849,6 +1211,7 @@ export function useWorkbenchPluginBridge(
           selectedCandidateIds: initialSelection,
           commitIdempotencyKey: randomId(),
         });
+        accepted = true;
       } catch (err) {
         if (isAbortError(err) || proposalReqGenRef.current !== reqGen) return;
         const reason = extractErrorReason(err);
@@ -858,13 +1221,11 @@ export function useWorkbenchPluginBridge(
           return;
         }
         const formatted = formatBridgeError(err);
-        setProposalError(formatted.message);
-        if (formatted.isRevoked || formatted.isRevisionConflict) {
-          invalidateRpcSession(true);
-          void refreshDiscovery();
-        }
+        if (formatted.isRevoked || formatted.isRevisionConflict) failRequest(formatted);
+        else setProposalError(formatted.message);
       } finally {
         if (proposalReqGenRef.current === reqGen) {
+          if (!accepted) setPendingProposal(null);
           proposalInFlightRef.current = false;
           if (proposalAbortRef.current === controller) {
             proposalAbortRef.current = null;
@@ -877,14 +1238,17 @@ export function useWorkbenchPluginBridge(
       activePanel,
       authSession,
       canPropose,
+      claim,
+      failRequest,
       frameIndex,
-      invalidateRpcSession,
       isSnapshotStillFresh,
       onProposalConflict,
       nativeMask,
+      owner,
       primarySelectedAnnotation,
       projectId,
-      refreshDiscovery,
+      proposalScope,
+      setPendingProposal,
       taskId,
       userId,
       videoSegmentId,
@@ -892,16 +1256,19 @@ export function useWorkbenchPluginBridge(
     ],
   );
 
-  const toggleProposalCandidate = useCallback((candidateId: string) => {
-    if (committingProposalRef.current) return;
-    setPendingProposal((prev) => {
-      if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
-      const set = new Set(prev.selectedCandidateIds);
-      if (set.has(candidateId)) set.delete(candidateId);
-      else set.add(candidateId);
-      return { ...prev, selectedCandidateIds: Array.from(set) };
-    });
-  }, []);
+  const toggleProposalCandidate = useCallback(
+    (candidateId: string) => {
+      if (committingProposalRef.current) return;
+      setPendingProposal((prev) => {
+        if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
+        const set = new Set(prev.selectedCandidateIds);
+        if (set.has(candidateId)) set.delete(candidateId);
+        else set.add(candidateId);
+        return { ...prev, selectedCandidateIds: Array.from(set) };
+      });
+    },
+    [setPendingProposal],
+  );
 
   const selectAllProposalCandidates = useCallback(() => {
     if (committingProposalRef.current) return;
@@ -909,7 +1276,7 @@ export function useWorkbenchPluginBridge(
       if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
       return { ...prev, selectedCandidateIds: prev.bundle.candidates.map((c) => c.id) };
     });
-  }, []);
+  }, [setPendingProposal]);
 
   const clearProposalCandidateSelection = useCallback(() => {
     if (committingProposalRef.current) return;
@@ -917,15 +1284,16 @@ export function useWorkbenchPluginBridge(
       if (!prev || prev.selectionLocked || prev.bundle.kind !== "propose_candidates") return prev;
       return { ...prev, selectedCandidateIds: [] };
     });
-  }, []);
+  }, [setPendingProposal]);
 
   const discardProposal = useCallback(() => {
+    if (!pendingProposal || pendingProposalRef.current !== pendingProposal) return;
     invalidateProposalState(null);
-  }, [invalidateProposalState]);
+  }, [invalidateProposalState, pendingProposal]);
 
   const confirmProposal = useCallback(async () => {
     const current = pendingProposalRef.current;
-    if (!current || committingProposalRef.current) return;
+    if (!current || current !== pendingProposal || committingProposalRef.current) return;
     if (!isSnapshotStillFresh(current.captured)) {
       invalidateProposalState("画布已变更，请重新生成");
       return;
@@ -945,7 +1313,7 @@ export function useWorkbenchPluginBridge(
     const gen = proposalReqGenRef.current;
     committingProposalRef.current = current;
     const sameAccount = () =>
-      latestUser.current === current.captured.userId &&
+      latestParams.current.userId === current.captured.userId &&
       useAuthStore.getState().sessionId === authSession;
     const ownsPreview = () =>
       sameAccount() &&
@@ -1023,17 +1391,15 @@ export function useWorkbenchPluginBridge(
         onProposalConflict?.();
         return;
       }
-      if (
-        err instanceof ApiError &&
-        (err.status === 409 || err.status === 403) &&
-        (reason === "installation_unavailable" ||
-          reason === "proposal_method_not_authorized" ||
-          reason === "proposal_provenance_mismatch")
-      ) {
+      if (err instanceof ApiError && err.status === 409 && reason === "proposal_expired") {
         pendingProposalRef.current = null;
         setPendingProposal(null);
-        setProposalError(err.message || "插件已停用或撤权，提案无法提交。");
-        void refreshDiscovery();
+        setProposalError(err.message || "提案已过期，请重新生成。");
+        return;
+      }
+      const formatted = formatBridgeError(err);
+      if (formatted.isRevoked || formatted.isRevisionConflict) {
+        failRequest(formatted);
         return;
       }
       const locked = { ...current, selectionLocked: true };
@@ -1065,16 +1431,18 @@ export function useWorkbenchPluginBridge(
 
     if (
       activePanel &&
+      activePanel.initial_method &&
       proposalReqGenRef.current === gen &&
       isSnapshotStillFresh(current.captured)
     ) {
       invalidateRpcSession(false);
-      void dispatchRpc(activePanel, activePanel.initial_method, {}, sessionGenRef.current);
+      void dispatchPanel();
     }
   }, [
     activePanel,
     authSession,
-    dispatchRpc,
+    dispatchPanel,
+    failRequest,
     invalidateProposalState,
     invalidateRpcSession,
     isSnapshotStillFresh,
@@ -1083,115 +1451,292 @@ export function useWorkbenchPluginBridge(
     onProposalCommitted,
     onProposalConflict,
     onProposalReconcile,
-    refreshDiscovery,
+    pendingProposal,
+    setPendingProposal,
   ]);
 
-  const previewCandidates = useMemo(() => {
-    if (pendingProposal?.bundle.kind !== "propose_candidates") return [];
-    const selected = new Set(pendingProposal.selectedCandidateIds);
-    return pendingProposal.bundle.candidates.filter(
-      (item) => item.geometry.type !== "native_mask_ref" && selected.has(item.id),
-    );
-  }, [pendingProposal]);
-
-  const selectPanel = useCallback(
-    (key: string) => {
-      invalidateRpcSession(true);
-      lastImmediateSessionRef.current = null;
-      setSelectedPanelKey(key);
-    },
-    [invalidateRpcSession],
-  );
-
   const retryCurrentPanel = useCallback(() => {
-    if (!panelVisible || !activePanel || !activePanelSupported || !taskId || !projectId) {
+    if (!enabled || revisionStale) {
       void refreshDiscovery();
       return;
     }
-    invalidateRpcSession(false);
-    const gen = sessionGenRef.current;
-    void dispatchRpc(activePanel, activePanel.initial_method, {}, gen);
-  }, [
-    activePanel,
-    activePanelSupported,
-    dispatchRpc,
-    invalidateRpcSession,
-    panelVisible,
-    projectId,
-    refreshDiscovery,
-    taskId,
-  ]);
+    invalidateRpcSession(activePanel?.renderer === "webview");
+    void dispatchPanel();
+  }, [activePanel, dispatchPanel, enabled, invalidateRpcSession, refreshDiscovery, revisionStale]);
 
   const invokeRpc = useCallback(
     (method: string, input: Record<string, unknown> = {}) => {
-      if (!panelVisible || !activePanel || !activePanelSupported || !view) return;
-      if (!activePanel.methods.includes(method)) {
+      if (activePanel?.renderer !== "declarative" || !content || contentRef.current !== content)
+        return;
+      if (!activePanel.methods?.includes(method)) {
         setActionNotice(`方法 ${method} 未在当前面板声明，已忽略。`);
         return;
       }
       invalidateRpcSession(false);
-      const gen = sessionGenRef.current;
-      void dispatchRpc(activePanel, method, input, gen);
+      void dispatchPanel(method, input);
     },
-    [activePanel, activePanelSupported, dispatchRpc, invalidateRpcSession, panelVisible, view],
+    [activePanel, content, dispatchPanel, invalidateRpcSession],
   );
 
   const executeAction = useCallback(
     async (action: PluginUiActionV1) => {
-      if (!panelVisible || !activePanel || !activePanelSupported || !view) return;
-      const gen = sessionGenRef.current;
+      if (
+        !activePanel ||
+        !content ||
+        contentRef.current !== content ||
+        useAuthStore.getState().sessionId !== authSession
+      )
+        return;
+      const sandbox = activePanel.sandbox;
+      if (
+        (sandbox && !sandbox.allowed_actions?.includes(action.kind)) ||
+        !hasPluginPanelAction(content, action)
+      ) {
+        setActionNotice("动作目标已过期或未获授权，请刷新面板后重试。");
+        return;
+      }
+      if (action.kind === "seek_frame" && !workspaceContext.endsWith(":video")) {
+        setActionNotice("仅视频任务支持跳转到指定帧。");
+        return;
+      }
       setActionNotice(null);
-
-      if (action.kind === "invoke_rpc") {
-        invokeRpc(action.method, (action.input as Record<string, unknown> | undefined) ?? {});
+      actionAbortRef.current?.abort();
+      const controller = new AbortController();
+      if (action.kind !== "invoke_rpc" && !beginNavigation(owner, controller)) {
+        setActionNotice("请先在发起提案的面板中确认或放弃预览。");
         return;
       }
-      if (action.kind === "focus_annotation") {
-        const ok = await onFocusAnnotation(action.annotation_id, action.frame_index ?? null);
-        if (sessionGenRef.current !== gen) return;
-        if (!ok) {
-          setActionNotice("目标标注不在当前可见范围内，或当前存在未保存的编辑草稿。");
-        }
-        return;
-      }
-      if (action.kind === "seek_frame") {
-        if (!workspaceContext.endsWith(":video")) {
-          setActionNotice("仅视频任务支持跳转到指定帧。");
+      actionAbortRef.current = controller;
+      const current = () =>
+        !controller.signal.aborted &&
+        contentRef.current === content &&
+        useAuthStore.getState().sessionId === authSession;
+      try {
+        const fresh = await readContent(
+          activePanel,
+          content.method,
+          content.input,
+          controller.signal,
+        );
+        if (!current()) return;
+        if (fresh.context !== content.context || !hasPluginPanelAction(fresh, action)) {
+          contentRef.current = fresh;
+          setResponse({ key: contextKey, content: fresh });
+          setActionNotice("动作目标已变化，请在新视图中重新选择。");
           return;
         }
-        const ok = await onSeekFrame(action.frame_index);
-        if (sessionGenRef.current !== gen) return;
-        if (!ok) {
-          setActionNotice("目标帧超出当前视频范围，或当前存在未保存的编辑草稿。");
+        if (action.kind === "invoke_rpc") {
+          invalidateRpcSession(false);
+          await dispatchPanel(action.method, action.input);
+          return;
         }
+        const ok =
+          action.kind === "focus_annotation"
+            ? await latestParams.current.onFocusAnnotation(
+                action.annotation_id,
+                action.frame_index ?? null,
+              )
+            : await latestParams.current.onSeekFrame(action.frame_index);
+        if (current() && !ok) {
+          setActionNotice(
+            action.kind === "focus_annotation"
+              ? "目标标注不在当前可见范围内，或当前存在未保存的编辑草稿。"
+              : "目标帧超出当前视频范围，或当前存在未保存的编辑草稿。",
+          );
+        }
+      } catch (err) {
+        if (current() && !isAbortError(err)) failRequest(formatBridgeError(err));
+      } finally {
+        if (actionAbortRef.current === controller) actionAbortRef.current = null;
       }
     },
     [
       activePanel,
-      activePanelSupported,
-      invokeRpc,
-      onFocusAnnotation,
-      onSeekFrame,
-      panelVisible,
-      view,
+      authSession,
+      beginNavigation,
+      content,
+      contextKey,
+      dispatchPanel,
+      failRequest,
+      invalidateRpcSession,
+      owner,
+      readContent,
       workspaceContext,
     ],
   );
 
+  const runImageAnalysis = useCallback(
+    async (req: RunImageAnalysisInput) => {
+      if (!analysisScope || !activePanel || !projectId || !taskId) return;
+      const { spec, sha256, sessionKey } = analysisScope;
+      const current = () =>
+        currentAnalysisScope.current === analysisScope &&
+        contentRef.current === analysisScope.content &&
+        useAuthStore.getState().sessionId === authSession;
+      if (!current()) return;
+
+      clearHeatmap();
+      const model = spec.models.find((item) => item.model_id === req.model_id);
+      const target = model && resolveImageAnalysisTarget(model, req.target);
+      if (!model || !target) {
+        setAnalysisStatus("error");
+        setAnalysisError("分析模型或目标不可用，请重新选择。");
+        return;
+      }
+      const previousDisplay =
+        ownedHeatmap?.binding.model_id === model.model_id &&
+        sameImageAnalysisTarget(ownedHeatmap.binding.target, target)
+          ? ownedHeatmap.display
+          : null;
+      const controller = new AbortController();
+      analysisAbortRef.current = controller;
+      setAnalysisStatus("running");
+      try {
+        const res = await pluginUiApi.analyzeImage(
+          projectId,
+          activePanel.installation_id,
+          spec.method,
+          {
+            task_id: taskId,
+            panel_id: activePanel.panel_id,
+            installation_revision: activePanel.installation_revision,
+            session_id: sessionKey,
+            expected_image_version: sha256,
+            model_id: model.model_id,
+            target,
+            params: req.params ?? {},
+          },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || !current()) return;
+        const { binding } = res;
+        if (
+          res.context !== workspaceContext ||
+          binding.session_id !== sessionKey ||
+          binding.project_id !== projectId ||
+          binding.task_id !== taskId ||
+          !matchesImageVersion(binding.image_version, sha256) ||
+          binding.installation_id !== activePanel.installation_id ||
+          binding.installation_revision !== activePanel.installation_revision ||
+          binding.panel_id !== activePanel.panel_id ||
+          binding.method !== spec.method ||
+          binding.model_id !== model.model_id ||
+          !sameImageAnalysisTarget(binding.target, target)
+        ) {
+          throw new Error("图片分析结果与当前会话或任务不匹配，已丢弃。");
+        }
+        setHeatmap(owner, {
+          ownerId: owner,
+          ownerPanelKey: pluginPanelKey(activePanel),
+          resultRef: res.result_ref,
+          binding,
+          heatmap: res.heatmap,
+          stats: res.stats,
+          summary: res.summary ?? null,
+          display: previousDisplay ?? {
+            visible: true,
+            colormap: model.default_colormap ?? "inferno",
+            opacity: model.default_opacity ?? 0.55,
+          },
+        });
+        setAnalysisStatus("ready");
+      } catch (err) {
+        if (controller.signal.aborted || !current()) return;
+        const formatted = formatBridgeError(err);
+        if (formatted.isRevoked || formatted.isRevisionConflict) {
+          failRequest(formatted);
+          return;
+        }
+        setAnalysisStatus("error");
+        setAnalysisError(
+          err instanceof TypeError && !navigator.onLine
+            ? "网络已断开，请恢复连接后点击「分析当前图片」。"
+            : formatted.message,
+        );
+      } finally {
+        if (analysisAbortRef.current === controller) analysisAbortRef.current = null;
+      }
+    },
+    [
+      activePanel,
+      analysisScope,
+      authSession,
+      clearHeatmap,
+      failRequest,
+      ownedHeatmap,
+      owner,
+      projectId,
+      setHeatmap,
+      taskId,
+      workspaceContext,
+    ],
+  );
+
+  const updateHeatmapDisplay = useCallback(
+    (directive: SandboxHeatmapDisplayDirective | null) => {
+      if (!analysisScope || currentAnalysisScope.current !== analysisScope) return;
+      if (directive === null) {
+        clearHeatmap();
+        return;
+      }
+      if (!ownedHeatmap || ownedHeatmap.resultRef !== directive.result_ref) return;
+      const modelSpec = analysisScope.spec.models.find(
+        (m) => m.model_id === ownedHeatmap.binding.model_id,
+      );
+      const supportedColormaps = modelSpec?.supported_colormaps ?? PLUGIN_UI_HEATMAP_COLORMAPS;
+      if (!modelSpec || !supportedColormaps.includes(directive.colormap)) {
+        return;
+      }
+      if (!Number.isFinite(directive.opacity) || directive.opacity < 0 || directive.opacity > 1) {
+        return;
+      }
+      updateArbiterHeatmapDisplay(owner, directive.result_ref, {
+        visible: Boolean(directive.visible),
+        colormap: directive.colormap,
+        opacity: directive.opacity,
+      });
+    },
+    [analysisScope, clearHeatmap, ownedHeatmap, owner, updateArbiterHeatmapDisplay],
+  );
+
+  const imageAnalysisState: PluginImageAnalysisSessionState | null = useMemo(() => {
+    if (!analysisScope) return null;
+    if (currentAnalysisScope.current !== analysisScope) {
+      return { status: "idle", error: null, activeResult: null, display: null };
+    }
+    return {
+      status: analysisStatus,
+      error: analysisError,
+      activeResult: ownedHeatmap
+        ? {
+            result_ref: ownedHeatmap.resultRef,
+            model_id: ownedHeatmap.binding.model_id,
+            target: ownedHeatmap.binding.target,
+            summary: ownedHeatmap.summary,
+            stats: ownedHeatmap.stats,
+          }
+        : null,
+      display: ownedHeatmap?.display ?? null,
+    };
+  }, [analysisScope, analysisError, analysisStatus, ownedHeatmap]);
+
   return {
-    panelsLoading,
-    panelsLoaded,
-    discoveryError,
-    availablePanels,
-    hasAvailablePanels,
-    selectedPanelKey: effectiveSelectedKey,
+    panelsLoading: context.panelsLoading,
+    discoveryError: !activePanel || revisionStale ? context.discoveryError : null,
+    hostCapabilities,
     activePanel,
     activePanelSupported,
     canPropose,
     sessionKey,
-    view,
+    sessionEpoch,
+    view: content?.view ?? null,
+    sandboxScriptSource,
+    sandboxScriptLoading,
+    sandboxScriptError,
+    sandboxContextPayload: content?.payload ?? null,
+    sandboxActionTargets: content?.targets ?? NO_ACTION_TARGETS,
     loading,
-    error,
+    error: failure?.message ?? null,
     actionNotice,
     revisionStale,
     proposalLoading,
@@ -1199,8 +1744,7 @@ export function useWorkbenchPluginBridge(
     proposalError,
     proposalNotice,
     pendingProposal,
-    previewCandidates,
-    selectPanel,
+    proposalBlocked,
     refreshDiscovery,
     retryCurrentPanel,
     invokeRpc,
@@ -1211,5 +1755,9 @@ export function useWorkbenchPluginBridge(
     clearProposalCandidateSelection,
     confirmProposal,
     discardProposal,
+    imageAnalysisState,
+    runImageAnalysis,
+    updateHeatmapDisplay,
+    clearHeatmap,
   };
 }

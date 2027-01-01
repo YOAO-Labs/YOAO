@@ -109,10 +109,12 @@ export interface RemotePluginCatalogSyncResponse extends RemotePluginCatalogResp
 
 export type CustomCatalogSourceType = "url" | "manual";
 
-export interface CustomPluginCatalogEntryOut {
+export type CustomPluginCatalogEntryOut = (
+  | { extension_point: CustomCatalogExtensionPoint }
+  | { extension_point: "workbench" }
+) & {
   id: string;
   catalog_id: string;
-  extension_point: CustomCatalogExtensionPoint;
   source_type: CustomCatalogSourceType;
   source_url: string | null;
   normalized_source: string | null;
@@ -147,13 +149,13 @@ export interface CustomPluginCatalogEntryOut {
   updated_by_id: string | null;
   created_at: string;
   updated_at: string;
-}
+};
 
 export interface CustomPluginCatalogUpsertRequest {
   source_type: CustomCatalogSourceType;
   source_url?: string | null;
   catalog_id?: string | null;
-  extension_point?: CustomCatalogExtensionPoint | null;
+  extension_point?: CustomPluginCatalogEntryOut["extension_point"] | null;
   display_name?: string | null;
   version?: string | null;
   publisher?: string | null;

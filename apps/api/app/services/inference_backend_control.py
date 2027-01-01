@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Protocol
@@ -19,6 +20,7 @@ from yoao_inference.backend_endpoint import (
 )
 from yoao_inference.health import BackendHealthCoordinator
 from yoao.contracts.inference.backend_control import (
+    BACKEND_CONTROL_ENDPOINTS,
     BACKEND_CONTROL_PROTOCOL,
     BackendControlFailure,
     BackendControlOperation,
@@ -43,6 +45,8 @@ from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointPurpose,
     BackendEndpointSubject,
 )
+from yoao.contracts.inference.routing import RoutingUnavailable
+from app.services.ml_routing.authority import RoutingRejected
 from app.services.inference_health_data import InferenceHealthData
 from app.services.inference_health_observation import health_observation_client_factory
 from app.services.inference_limits import capability_limits_from_settings
@@ -231,6 +235,7 @@ class BackendControlService:
         body: dict[str, Any] | None = None,
         expected_topology: Any = None,
         pre_captured_subject: tuple[uuid.UUID, BackendEndpointSubject] | None = None,
+        before_dispatch: Callable[[], Awaitable[None]] | None = None,
     ) -> dict[str, Any] | list[Any]:
         if self.operation_context_factory is None:
             raise BackendControlUnavailable()
@@ -244,23 +249,9 @@ class BackendControlService:
                     context.binding, BackendEndpointBinding
                 ):
                     raise BackendControlUnavailable()
-                purpose: BackendEndpointPurpose = {
-                    "setup": "setup",
-                    "health_meta": "health_observation",
-                    "unload": "lifecycle",
-                    "terminal_drain": "lifecycle",
-                    "reload": "lifecycle",
-                    "warmup": "execution",
-                    "catalog_fallback": "catalog_fallback",
-                    "stats": "stats",
-                    "install_trained_model": "execution",
-                    "trained_model_receipt": "backend_read",
-                    "managed_evaluation_profile": "backend_read",
-                    "managed_evaluation_receipt": "backend_read",
-                    "managed_evaluation_seal": "execution",
-                    "versions": "backend_read",
-                    "plugin_ui_rpc": "backend_read",
-                }[operation]
+                purpose, _ = BACKEND_CONTROL_ENDPOINTS[operation]
+                if before_dispatch is not None:
+                    await before_dispatch()
                 if pre_captured_subject is not None and context.binding is None:
                     req_id, subject = pre_captured_subject
                     if (
@@ -296,11 +287,11 @@ class BackendControlService:
                     raise BackendControlOperationError(reply.error)
                 if reply.result is None:
                     raise BackendControlUnavailable()
-        except BackendEndpointAuthorityRejected as error:
+        except (BackendEndpointAuthorityRejected, RoutingRejected) as error:
             raise BackendControlOperationError(
                 BackendControlFailure(code=error.reason, status_code=409)
             ) from None
-        except BackendEndpointUnavailable:
+        except (BackendEndpointUnavailable, RoutingUnavailable):
             raise BackendControlUnavailable() from None
         return reply.result
 
@@ -634,6 +625,40 @@ class BackendControlService:
             },
             pre_captured_subject=pre_captured_subject,
         )
+
+    async def plugin_image_analysis(
+        self,
+        registry_id: uuid.UUID,
+        *,
+        panel_id: str,
+        method: str,
+        expected_revision: int,
+        timeout_ms: int,
+        model_variants: dict[str, str],
+        payload: dict[str, Any],
+        before_dispatch: Callable[[], Awaitable[None]] | None = None,
+    ) -> dict[str, Any]:
+        result = await self._execute(
+            "plugin_image_analysis",
+            registry_id,
+            body={
+                "panel_id": panel_id,
+                "method": method,
+                "expected_revision": expected_revision,
+                "timeout_ms": timeout_ms,
+                "model_variants": model_variants,
+                "payload": payload,
+            },
+            before_dispatch=before_dispatch,
+        )
+        if (
+            type(result) is not dict
+            or type(result.get("result")) is not dict
+            or type(result.get("installation_revision")) is not int
+            or result["installation_revision"] != expected_revision
+        ):
+            raise BackendControlUnavailable()
+        return result
 
     async def stats_rows(self) -> tuple[BackendStatsFact, ...]:
         result = await self.db.execute(_STATS_ROWS)

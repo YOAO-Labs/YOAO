@@ -1,6 +1,6 @@
+import { isVariantField } from "@/api/inferenceVariants";
 import {
   deriveDefaults,
-  isVariantField,
   type JsonSchemaField,
   type JsonSchemaObject,
   type ParamUiWidget,

@@ -44,6 +44,7 @@ from .capability_registry import (
     TASK_VALUES,
 )
 from .model_capability import ModelCapability
+from .tracker_options import tracker_options, tracker_window_limit
 
 
 __all__ = [
@@ -123,12 +124,7 @@ def _effective_max_window_frames(model: dict, limits: CapabilityLimits) -> int |
     if type(raw) is not int or raw <= 0:
         return None
     trackers = list(model.get("supported_trackers") or [])
-    platform_limits = [
-        int(limits.video_tracker_sam3_window_size_frames)
-        if tracker.startswith("sam3")
-        else int(limits.video_tracker_window_size_frames)
-        for tracker in trackers
-    ]
+    platform_limits = [tracker_window_limit(key, limits) for key in trackers]
     return min([raw, *platform_limits]) if platform_limits else raw
 
 
@@ -204,7 +200,9 @@ def _normalize_model(model: dict, backend_infra: str, limits: CapabilityLimits) 
     return out
 
 
-def _synthesize_single_model(setup: dict, backend_infra: str) -> dict:
+def _synthesize_single_model(
+    setup: dict, backend_infra: str, limits: CapabilityLimits
+) -> dict:
     """老 backend (无 `models[]`) 的向后兼容路径: 顶层能力字段合成「隐式单 model」。
 
     task 由现有信号推断:
@@ -227,7 +225,9 @@ def _synthesize_single_model(setup: dict, backend_infra: str) -> dict:
     else:
         task = "detect"
     model_id = str(setup.get("name") or "default")
-    supported_inputs = _synthesize_supported_inputs(prompts)
+    supported_inputs = list(
+        setup.get("supported_inputs") or []
+    ) or _synthesize_supported_inputs(prompts)
     default_input_type = setup.get("default_input_type")
     if (
         not isinstance(default_input_type, str)
@@ -251,6 +251,9 @@ def _synthesize_single_model(setup: dict, backend_infra: str) -> dict:
         "supported_text_outputs": list(setup.get("supported_text_outputs") or []),
         "supported_trackers": trackers,
         "text_driven_trackers": list(setup.get("text_driven_trackers") or []),
+        "max_window_frames": _effective_max_window_frames(setup, limits),
+        "default_variants": setup.get("default_variants") or {},
+        "variant_combinations": setup.get("variant_combinations") or [],
         "supported_variants": setup.get("supported_variants") or [],
         "composition": "atom",
         "default_thresholds": {},
@@ -390,7 +393,7 @@ def extract_capabilities(
             if type(raw_id) is str and raw_id.strip() != "":
                 explicit_models.append(normalized_model)
     else:
-        models = [_synthesize_single_model(setup, infra)]
+        models = [_synthesize_single_model(setup, infra, limits)]
 
     managed_lifecycle: dict[str, object] | None = None
     managed_lifecycle_warning: dict | None = None
@@ -461,6 +464,9 @@ def extract_capabilities(
     if managed_evaluation_warning is not None:
         warnings.append(managed_evaluation_warning)
     warnings.extend(ui_mode_warnings)
+    options = tracker_options(
+        models, setup.get("tracker_ui"), limits, warnings, legacy=not raw_models
+    )
 
     caps: dict = {
         "version": setup.get("version"),
@@ -480,6 +486,7 @@ def extract_capabilities(
         "managed_model_compatibility": managed_compatibility,
         "models": models,
         "ui_modes": ui_modes,
+        "tracker_options": options,
         "is_interactive": any(m["is_interactive"] for m in models),
         "supported_prompts": _union(models, "supported_prompts"),
         "supported_inputs": _union(models, "supported_inputs"),
@@ -510,6 +517,8 @@ def normalize_setup_response(
     assert setup is not None
     normalized_setup = dict(setup)
     normalized_setup["ui_modes"] = list(caps["ui_modes"])
+    normalized_setup.pop("tracker_ui", None)
+    normalized_setup["tracker_options"] = caps["tracker_options"]
     normalized_setup["warnings"] = list(caps["warnings"])
     return normalized_setup, caps
 

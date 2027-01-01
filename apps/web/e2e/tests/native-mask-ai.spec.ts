@@ -1,3 +1,4 @@
+import { nativeTrackerOption } from "../fixtures/tracker-options";
 import { openContextToolbar } from "../fixtures/context-toolbar";
 import { openMaskSettings, closeMaskSettings } from "../fixtures/mask-toolbar";
 import { json, waitForApiWrite } from "../helpers/api-response";
@@ -27,6 +28,7 @@ const nativeSetup = {
   supported_inputs: ["full_image", "point_prompt", "bbox_prompt", "mask_prompt", "scribble_prompt"],
   supported_geometric_outputs: ["polygon", "mask"],
   supported_trackers: ["sam2_video"],
+  tracker_options: [nativeTrackerOption],
   models: [
     {
       id: "e2e-native-mask",

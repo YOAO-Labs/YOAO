@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createWorkspacePreset } from "./workbenchLayoutPresets";
 import {
+  detachedPluginPanelId,
   PANEL_IDS,
   readWorkspaceEnvelope,
   sanitizeWorkspaceSnapshot,
@@ -213,12 +214,100 @@ describe("workspace snapshot boundary", () => {
   });
 
   it("does not interpret newer envelopes as v1", () => {
-    for (const schemaVersion of [10, 11])
+    for (const schemaVersion of [11, 12])
       expect(readWorkspaceEnvelope({ schemaVersion, snapshot: {} })).toEqual({
         snapshot: null,
         readOnlyReason: "newer-schema",
       });
     expect(readWorkspaceEnvelope(undefined)).toEqual({ snapshot: null, readOnlyReason: null });
+  });
+
+  it("supports v10 detached plugin panels and pluginHost while rejecting parked or excessive detached panels", () => {
+    const instId = "11111111-1111-1111-1111-111111111111";
+    const splitId = detachedPluginPanelId(`${instId}:qc_summary`);
+    const floatId = detachedPluginPanelId(`${instId}:attr_audit`);
+    expect(splitId).toBe(`plugin-detached:${instId}:qc_summary`);
+    expect(floatId).toBe(`plugin-detached:${instId}:attr_audit`);
+
+    const v9 = createWorkspacePreset("standard");
+    const upgraded = readWorkspaceEnvelope({ schemaVersion: 9, snapshot: v9 }).snapshot;
+    expect(upgraded).toEqual(v9);
+    expect(Object.keys(upgraded!.layout.panels)).toEqual(PANEL_IDS);
+
+    const v10 = createWorkspacePreset("standard");
+    v10.layout.panels[splitId!] = {
+      id: splitId!,
+      title: "QC Summary",
+      contentComponent: "workbench-panel",
+      renderer: "onlyWhenVisible",
+    };
+    v10.layout.panels[floatId!] = {
+      id: floatId!,
+      title: "Attr Audit",
+      contentComponent: "workbench-panel",
+      renderer: "onlyWhenVisible",
+    };
+    if (v10.layout.grid.root.type !== "branch") throw new Error("Expected branch");
+    v10.layout.grid.root.data.push({
+      type: "leaf",
+      data: { id: "detached-qc", views: [splitId!], activeView: splitId! },
+      size: 320,
+    });
+    v10.layout.floatingGroups = [
+      {
+        data: { id: "detached-float", views: [floatId!], activeView: floatId! },
+        position: { left: 100, top: 80, width: 360, height: 420 },
+      },
+    ];
+    v10.pluginHost = {
+      activePanelKey: `${instId}:qc_summary`,
+      tabOrder: [`${instId}:qc_summary`, `${instId}:attr_audit`],
+    };
+    const readV10 = readWorkspaceEnvelope({ schemaVersion: 10, snapshot: v10 });
+    expect(readV10.readOnlyReason).toBeNull();
+    expect(readV10.snapshot?.layout.panels[splitId!]).toBeDefined();
+    expect(readV10.snapshot?.pluginHost).toEqual({
+      activePanelKey: `${instId}:qc_summary`,
+      tabOrder: [`${instId}:qc_summary`, `${instId}:attr_audit`],
+    });
+
+    expect(readWorkspaceEnvelope({ schemaVersion: 9, snapshot: v10 }).readOnlyReason).toBe(
+      "invalid",
+    );
+
+    const parked = createWorkspacePreset("standard");
+    parked.layout.panels[splitId!] = {
+      id: splitId!,
+      title: "QC",
+      contentComponent: "workbench-panel",
+      renderer: "onlyWhenVisible",
+    };
+    if (parked.layout.grid.root.type !== "branch") throw new Error("Expected branch");
+    const parking = parked.layout.grid.root.data.find(
+      (n) => n.type === "leaf" && n.data.id === "parking",
+    );
+    if (parking?.type === "leaf") parking.data.views.push(splitId!);
+    expect(() => sanitizeWorkspaceSnapshot(parked)).toThrow("cannot be placed in parking");
+
+    const overflow = createWorkspacePreset("standard");
+    if (overflow.layout.grid.root.type !== "branch") throw new Error("Expected branch");
+    const detachedIds: ReturnType<typeof detachedPluginPanelId>[] = [];
+    for (let i = 0; i < 9; i++) {
+      const pid = detachedPluginPanelId(`${instId}:p_${i}`);
+      overflow.layout.panels[pid] = {
+        id: pid,
+        title: `P${i}`,
+        contentComponent: "workbench-panel",
+        renderer: "onlyWhenVisible",
+      };
+      detachedIds.push(pid);
+    }
+    overflow.layout.grid.root.data.push({
+      type: "leaf",
+      data: { id: "overflow-detached", views: detachedIds, activeView: detachedIds[0] },
+      size: 280,
+    });
+    expect(() => sanitizeWorkspaceSnapshot(overflow)).toThrow("Too many detached plugin panels");
   });
 
   it("rejects duplicate, missing, hidden or tabbed canvas and transient groups", () => {
@@ -245,7 +334,7 @@ describe("workspace snapshot boundary", () => {
     }
   });
 
-  it("enforces finite values, UTF-8 byte limit, tree depth and ten user groups", () => {
+  it("enforces finite values, UTF-8 byte limit, tree depth and twenty-one user groups", () => {
     const large = createWorkspacePreset("standard");
     large.layout.panels.canvas.params = { value: "汉".repeat(23_000) };
     expect(() => sanitizeWorkspaceSnapshot(large)).toThrow("64 KiB");
@@ -258,7 +347,7 @@ describe("workspace snapshot boundary", () => {
     expect(() => sanitizeWorkspaceSnapshot(deep)).toThrow();
     const limit = createWorkspacePreset("standard");
     if (limit.layout.grid.root.type !== "branch") throw new Error("Expected branch");
-    for (let i = 0; i < 8; i++)
+    for (let i = 0; i < 16; i++)
       limit.layout.grid.root.data.push({
         type: "leaf",
         data: { id: `empty-${i}`, views: [] },

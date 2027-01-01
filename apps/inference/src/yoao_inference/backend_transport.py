@@ -19,6 +19,7 @@ from yoao.contracts.task import (
     normalize_task,
 )
 from yoao.contracts.plugin.ui import (
+    PLUGIN_UI_HEATMAP_MAX_PAYLOAD_BYTES,
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
     validate_plugin_ui_identifier,
 )
@@ -309,12 +310,8 @@ class BackendTransport:
         profile = resolve_inference_security_profile(
             getattr(self.options, "plugin_security_profile", None),
         )
-        plugin_block = (
-            self._extra_params.get("plugin")
-            if isinstance(self._extra_params, dict)
-            else None
-        )
-        is_managed = isinstance(plugin_block, dict) and plugin_block.get(
+        plugin_block = self._extra_params.get("plugin")
+        is_managed = isinstance(plugin_block, Mapping) and plugin_block.get(
             "execution_mode"
         ) in {"container", "uv_venv"}
         opt_trusted = getattr(self.options, "trusted_internal_networks", None)
@@ -383,9 +380,13 @@ class BackendTransport:
                 )
             headers["Authorization"] = f"Bearer {token.strip()}"
         if grant is not None:
-            headers[GPU_GENERATION_HEADER] = grant.generation
-            headers[GPU_ADMISSION_TOKEN_HEADER] = grant.admission_token
+            self._add_admission(headers, grant)
         return headers
+
+    @staticmethod
+    def _add_admission(headers: dict[str, str], grant: BackendDispatchGrant) -> None:
+        headers[GPU_GENERATION_HEADER] = grant.generation
+        headers[GPU_ADMISSION_TOKEN_HEADER] = grant.admission_token
 
     def _prediction_headers(self, grant: BackendDispatchGrant | None) -> dict[str, str]:
         headers = self._headers(grant)
@@ -842,17 +843,7 @@ class BackendTransport:
             resp.raise_for_status()
             return resp.json()
 
-    async def plugin_ui_rpc(
-        self,
-        method: str,
-        payload: dict,
-        *,
-        timeout_seconds: float,
-        max_bytes: int = PLUGIN_UI_MAX_PAYLOAD_BYTES,
-        pinned_transport: httpx.AsyncBaseTransport,
-    ) -> tuple[bytes, float]:
-        """Send a bounded, authenticated RPC without storing plugin cookies."""
-        clean_method = validate_plugin_ui_identifier(method, label="method")
+    def _plugin_rpc_payload(self, payload: dict) -> bytes:
         try:
             encoded = json.dumps(
                 payload,
@@ -865,11 +856,85 @@ class BackendTransport:
                 status_code=422,
                 detail={"reason": "invalid_plugin_rpc_payload"},
             ) from exc
-        if len(encoded) > max_bytes:
+        if len(encoded) > PLUGIN_UI_MAX_PAYLOAD_BYTES:
             raise self.error_factory(
                 status_code=413,
                 detail={"reason": "plugin_rpc_payload_too_large"},
             )
+        return encoded
+
+    async def plugin_image_analysis(
+        self, method: str, payload: dict, *, timeout_seconds: float
+    ) -> tuple[bytes, float]:
+        """Run one model workload, separate from read-only UI RPC traffic."""
+        clean_method = validate_plugin_ui_identifier(method, label="method")
+        encoded = self._plugin_rpc_payload(payload)
+        if self._request_context is None:
+            raise self.error_factory(
+                status_code=503, detail={"reason": "model_dispatch_unavailable"}
+            )
+        headers = self._headers()
+        headers["Accept"] = "application/json"
+        headers["Accept-Encoding"] = "identity"
+        started = time.perf_counter()
+        try:
+            async with (
+                asyncio.timeout(timeout_seconds),
+                await self._acquire(),
+                self._dispatch_context(
+                    "predict_interactive", AdmissionScope.PREDICT
+                ) as grant,
+            ):
+                if grant is not None:
+                    self._add_admission(headers, grant)
+                elif self.gpu_resource_id is not None:
+                    raise self.error_factory(
+                        status_code=503, detail={"reason": "gpu_arbiter_not_ready"}
+                    )
+                async with (
+                    self._http_client(
+                        timeout=timeout_seconds, dispatch_grant=grant
+                    ) as client,
+                    client.stream(
+                        "POST",
+                        f"{self.base_url}/plugin-image-analysis/{clean_method}",
+                        content=encoded,
+                        headers=headers,
+                    ) as response,
+                ):
+                    raw = await self._read_plugin_rpc_body(
+                        response, PLUGIN_UI_HEATMAP_MAX_PAYLOAD_BYTES
+                    )
+                    if grant is not None:
+                        grant.report_response(response.status_code)
+                    self._check_plugin_rpc_status(response)
+                    duration_header = response.headers.get("X-YOAO-Plugin-Duration-Ms")
+        except (TimeoutError, httpx.TimeoutException) as exc:
+            raise self.error_factory(
+                status_code=504, detail={"reason": "plugin_rpc_timeout"}
+            ) from exc
+        except InferenceHostDenied as exc:
+            raise self.error_factory(
+                status_code=502, detail={"reason": "plugin_host_denied"}
+            ) from exc
+        except httpx.RequestError as exc:
+            raise self.error_factory(
+                status_code=502, detail={"reason": "plugin_rpc_unreachable"}
+            ) from exc
+        return raw, self._plugin_duration_ms(duration_header, started)
+
+    async def plugin_ui_rpc(
+        self,
+        method: str,
+        payload: dict,
+        *,
+        timeout_seconds: float,
+        max_bytes: int = PLUGIN_UI_MAX_PAYLOAD_BYTES,
+        pinned_transport: httpx.AsyncBaseTransport,
+    ) -> tuple[bytes, float]:
+        """Send a bounded, authenticated RPC without storing plugin cookies."""
+        clean_method = validate_plugin_ui_identifier(method, label="method")
+        encoded = self._plugin_rpc_payload(payload)
         headers = self._headers()
         headers["Accept"] = "application/json"
         headers["Accept-Encoding"] = "identity"
@@ -891,6 +956,7 @@ class BackendTransport:
                 async with asyncio.timeout(timeout_seconds):
                     response = await pinned_transport.handle_async_request(request)
                     try:
+                        self._check_plugin_rpc_status(response)
                         raw = await self._read_plugin_rpc_body(response, max_bytes)
                         duration_header = response.headers.get(
                             "X-YOAO-Plugin-Duration-Ms"
@@ -924,19 +990,21 @@ class BackendTransport:
                 status_code=502,
                 detail={"reason": "plugin_rpc_response_too_large"},
             ) from exc
-        wall_ms = (time.perf_counter() - t0) * 1000.0
+        return raw, self._plugin_duration_ms(duration_header, t0)
+
+    @staticmethod
+    def _plugin_duration_ms(duration_header: str | None, started: float) -> float:
+        wall_ms = (time.perf_counter() - started) * 1000.0
         if duration_header is not None:
             try:
                 reported_ms = float(duration_header)
                 if 0.0 <= reported_ms < 60_000.0:
-                    return raw, min(reported_ms, wall_ms)
+                    return min(reported_ms, wall_ms)
             except ValueError:
                 pass
-        return raw, wall_ms
+        return wall_ms
 
-    async def _read_plugin_rpc_body(
-        self, response: httpx.Response, max_bytes: int
-    ) -> bytes:
+    def _check_plugin_rpc_status(self, response: httpx.Response) -> None:
         if response.status_code == 413:
             raise self.error_factory(
                 status_code=413, detail={"reason": "plugin_rpc_payload_too_large"}
@@ -949,6 +1017,10 @@ class BackendTransport:
                     "upstream_status_code": response.status_code,
                 },
             )
+
+    async def _read_plugin_rpc_body(
+        self, response: httpx.Response, max_bytes: int
+    ) -> bytes:
         declared = response.headers.get("content-length")
         if declared is not None and declared.isascii() and declared.isdigit():
             if int(declared) > max_bytes:

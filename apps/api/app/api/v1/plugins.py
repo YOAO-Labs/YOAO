@@ -15,6 +15,7 @@ from yoao.contracts.inference.plugin import PluginInstallation
 from app.api.v1.admin_plugin_installations import (
     activate_direct_inference_installation,
 )
+from app.api.v1.workbench_plugins import _require_plugin_installer
 from app.core.ratelimit import limiter
 from app.db.enums import UserRole
 from app.deps import get_current_user, get_db, require_roles
@@ -70,12 +71,16 @@ from app.services.trainer_plugins_data import (
     TrainerPluginsPostgresData,
     TrainerPluginStoreError,
 )
+from app.services.workbench_plugin_url import (
+    WorkbenchDownloadError,
+    download_workbench_bundle,
+)
 
 router = APIRouter()
 log = logging.getLogger(__name__)
 
 ExtensionPoint = Literal[
-    "inference", "trainer", "format_adapter", "notification_channel"
+    "inference", "trainer", "format_adapter", "notification_channel", "workbench"
 ]
 
 
@@ -162,6 +167,12 @@ class PluginUrlInspectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source_url: StrictStr = Field(min_length=1, max_length=1024)
+
+
+class WorkbenchBundleUrlRequest(PluginUrlInspectRequest):
+    expected_manifest_sha256: StrictStr | None = Field(
+        default=None, pattern=r"^[a-f0-9]{64}$"
+    )
 
 
 class PluginCatalogSyncRequest(BaseModel):
@@ -1197,6 +1208,47 @@ async def inspect_third_party_plugin_url(
     if result.icon_url is not None and hasattr(db, "commit"):
         await db.commit()
     return result
+
+
+@router.post(
+    "/workbench-bundle",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {
+                "application/octet-stream": {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+            }
+        }
+    },
+)
+@limiter.limit("20/minute")
+async def fetch_workbench_plugin_bundle(
+    request: Request,
+    payload: WorkbenchBundleUrlRequest,
+    actor: IdentityActorFacts = Depends(_require_plugin_installer),
+) -> Response:
+    """Download a checked workbench bundle for multipart preflight, without installing it."""
+    try:
+        bundle = await download_workbench_bundle(
+            payload.source_url,
+            expected_manifest_sha256=payload.expected_manifest_sha256,
+            allow_internal=actor.role == UserRole.SUPER_ADMIN,
+            security_profile=get_inference_security_profile(),
+            trusted_internal_networks=get_trusted_internal_networks(),
+        )
+    except WorkbenchDownloadError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    return Response(
+        content=bundle,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": "attachment",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get(

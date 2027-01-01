@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 896,
+  "operation_count": 912,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -3389,6 +3389,48 @@
           }
         }
       }
+    },
+    {
+      "name": "DELETE /api/v1/workbench-plugins/installations/{installation_id}",
+      "method": "DELETE",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}",
+      "operation_id": "delete_workbench_plugin_installation_api_v1_workbench_plugins_installations__installation_id__delete",
+      "summary": "Delete Workbench Plugin Installation",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "204": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
     },
     {
       "name": "GET /api/v1/admin/analytics/{panel_name}",
@@ -19495,6 +19537,91 @@
       "reason": "not-implemented"
     },
     {
+      "name": "GET /api/v1/projects/{project_id}/plugins/{installation_id}/panels/{panel_id}/script",
+      "method": "GET",
+      "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/panels/{panel_id}/script",
+      "operation_id": "get_project_plugin_ui_script_api_v1_projects__project_id__plugins__installation_id__panels__panel_id__script_get",
+      "summary": "Deliver verified prebuilt panel.worker.js bytes for an active authorized sandbox panel",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "panel_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Panel Id",
+            "type": "string"
+          }
+        },
+        {
+          "name": "installation_revision",
+          "in": "query",
+          "required": true,
+          "schema": {
+            "title": "Installation Revision",
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        {
+          "name": "target",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "title": "Target",
+            "type": "string",
+            "enum": [
+              "web",
+              "desktop"
+            ],
+            "default": "web"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response"
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /api/v1/projects/{project_id}/point-cloud-quality/evaluations",
       "method": "GET",
       "path": "/api/v1/projects/{project_id}/point-cloud-quality/evaluations",
@@ -32796,6 +32923,83 @@
       }
     },
     {
+      "name": "GET /api/v1/workbench-plugins/installations",
+      "method": "GET",
+      "path": "/api/v1/workbench-plugins/installations",
+      "operation_id": "get_workbench_plugin_installations_api_v1_workbench_plugins_installations_get",
+      "summary": "Get Workbench Plugin Installations",
+      "description": "List installed pure-frontend workbench plugins and their project bindings.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginListResponse"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "GET /api/v1/workbench-plugins/installations/{installation_id}",
+      "method": "GET",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}",
+      "operation_id": "get_workbench_plugin_installation_api_v1_workbench_plugins_installations__installation_id__get",
+      "summary": "Get Workbench Plugin Installation",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
       "name": "GET /health",
       "method": "GET",
       "path": "/health",
@@ -38047,6 +38251,56 @@
         }
       },
       "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/admin/plugin-deployments/panel-preflight",
+      "method": "POST",
+      "path": "/api/v1/admin/plugin-deployments/panel-preflight",
+      "operation_id": "preflight_managed_panel_bundle_api_v1_admin_plugin_deployments_panel_preflight_post",
+      "summary": "Preflight Managed Panel Bundle",
+      "description": null,
+      "tags": [
+        "admin-plugin-deployments"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "title": "Response Preflight Managed Panel Bundle Api V1 Admin Plugin Deployments Panel Preflight Post",
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_preflight_managed_panel_bundle_api_v1_admin_plugin_deployments_panel_preflight_post"
+            }
+          }
+        }
+      }
     },
     {
       "name": "POST /api/v1/admin/plugin-deployments/resolve-image",
@@ -45510,7 +45764,8 @@
               "inference",
               "trainer",
               "format_adapter",
-              "notification_channel"
+              "notification_channel",
+              "workbench"
             ]
           }
         },
@@ -45553,6 +45808,55 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginInstanceStartRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/plugins/workbench-bundle",
+      "method": "POST",
+      "path": "/api/v1/plugins/workbench-bundle",
+      "operation_id": "fetch_workbench_plugin_bundle_api_v1_plugins_workbench_bundle_post",
+      "summary": "Fetch Workbench Plugin Bundle",
+      "description": "Download a checked workbench bundle for multipart preflight, without installing it.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkbenchBundleUrlRequest"
             }
           }
         }
@@ -50266,6 +50570,84 @@
       }
     },
     {
+      "name": "POST /api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}",
+      "method": "POST",
+      "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}",
+      "operation_id": "post_project_plugin_image_analysis_api_v1_projects__project_id__plugins__installation_id__image_analysis__method__post",
+      "summary": "Invoke a user-initiated read-only image analysis method returning a bounded 2D heatmap",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "method",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Method",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiImageAnalysisResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUiImageAnalysisRequest"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "POST /api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}",
       "method": "POST",
       "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}",
@@ -50416,6 +50798,75 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/PluginUiRpcInvokeRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/projects/{project_id}/plugins/{installation_id}/summary",
+      "method": "POST",
+      "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/summary",
+      "operation_id": "post_project_plugin_ui_summary_api_v1_projects__project_id__plugins__installation_id__summary_post",
+      "summary": "Fetch an authorized field-filtered task summary for a pure-frontend sandbox panel",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiTaskSummaryResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUiTaskSummaryRequest"
             }
           }
         }
@@ -59715,6 +60166,367 @@
       }
     },
     {
+      "name": "POST /api/v1/workbench-plugins/install",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/install",
+      "operation_id": "post_workbench_plugin_install_api_v1_workbench_plugins_install_post",
+      "summary": "Post Workbench Plugin Install",
+      "description": "Complete single-confirmation installation of a verified pure-frontend workbench plugin.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "201": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_post_workbench_plugin_install_api_v1_workbench_plugins_install_post"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/workbench-plugins/installations/{installation_id}/disable",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}/disable",
+      "operation_id": "post_workbench_plugin_disable_api_v1_workbench_plugins_installations__installation_id__disable_post",
+      "summary": "Post Workbench Plugin Disable",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/workbench-plugins/installations/{installation_id}/enable",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}/enable",
+      "operation_id": "post_workbench_plugin_enable_api_v1_workbench_plugins_installations__installation_id__enable_post",
+      "summary": "Post Workbench Plugin Enable",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/workbench-plugins/installations/{installation_id}/rollback",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}/rollback",
+      "operation_id": "post_workbench_plugin_rollback_api_v1_workbench_plugins_installations__installation_id__rollback_post",
+      "summary": "Post Workbench Plugin Rollback",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented"
+    },
+    {
+      "name": "POST /api/v1/workbench-plugins/installations/{installation_id}/update",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}/update",
+      "operation_id": "post_workbench_plugin_update_api_v1_workbench_plugins_installations__installation_id__update_post",
+      "summary": "Post Workbench Plugin Update",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_post_workbench_plugin_update_api_v1_workbench_plugins_installations__installation_id__update_post"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/workbench-plugins/installations/{installation_id}/update-preflight",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}/update-preflight",
+      "operation_id": "post_workbench_plugin_update_preflight_api_v1_workbench_plugins_installations__installation_id__update_preflight_post",
+      "summary": "Post Workbench Plugin Update Preflight",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginPreflightOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_post_workbench_plugin_update_preflight_api_v1_workbench_plugins_installations__installation_id__update_preflight_post"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/workbench-plugins/preflight",
+      "method": "POST",
+      "path": "/api/v1/workbench-plugins/preflight",
+      "operation_id": "post_workbench_plugin_preflight_api_v1_workbench_plugins_preflight_post",
+      "summary": "Post Workbench Plugin Preflight",
+      "description": "Inspect a pure-frontend workbench plugin bundle without executing author code.",
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginPreflightOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "$ref": "#/components/schemas/Body_post_workbench_plugin_preflight_api_v1_workbench_plugins_preflight_post"
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "PUT /api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets",
       "method": "PUT",
       "path": "/api/v1/admin/ml-integrations/plugins/installations/{installation_id}/assets",
@@ -61040,6 +61852,75 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/VideoMaskKeyframeSaveRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "PUT /api/v1/workbench-plugins/installations/{installation_id}/projects/{project_id}",
+      "method": "PUT",
+      "path": "/api/v1/workbench-plugins/installations/{installation_id}/projects/{project_id}",
+      "operation_id": "put_workbench_plugin_project_binding_api_v1_workbench_plugins_installations__installation_id__projects__project_id__put",
+      "summary": "Put Workbench Plugin Project Binding",
+      "description": null,
+      "tags": [
+        "plugins"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchPluginProjectBindingOut"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkbenchProjectBindRequest"
             }
           }
         }

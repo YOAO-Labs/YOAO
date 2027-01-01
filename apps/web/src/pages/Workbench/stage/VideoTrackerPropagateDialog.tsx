@@ -9,6 +9,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/shadcn/ui/input";
 import { Progress } from "@/components/shadcn/ui/progress";
+import type { TrackerOption } from "@yoao/api-types";
 import type { VideoTrackerDirection, VideoTrackerPropagatePayload } from "@/api/videoTracker";
 import { cn } from "@/lib/utils";
 import { readDialogMemory, writeDialogMemory } from "../state/videoDialogMemory";
@@ -44,98 +45,18 @@ function presetLabel(value: RangePresetValue, step: number): string {
   return step > 1 ? `${n} 格 (≈${n * step} 帧)` : `${n} 帧`;
 }
 
-export const TRACKER_MODEL_OPTIONS: Array<{ value: string; label: string; note?: string }> = [
-  { value: "mock_bbox", label: "测试框（本地模拟）", note: "仅用于本地测试，不依赖模型服务。" },
-  { value: "sam2_video", label: "SAM2 · 种子框追踪", note: "根据首帧种子框跨帧传播追踪。" },
-  { value: "sam3_video", label: "SAM3 · 文本检测追踪", note: "按文本描述在每帧自动发现并追踪。" },
-  {
-    value: "sam3_video_interactive",
-    label: "SAM3 · 点框交互追踪",
-    note: "支持多帧添加点/框种子并进行跨帧追踪。",
-  },
-  {
-    value: "sam3_video_combo",
-    label: "SAM3 · 文本发现并逐目标追踪",
-    note: "按文本发现新目标，并为每个目标建立独立轨迹。",
-  },
-];
-
-const SAM_VARIANTS: Array<{ value: string; label: string }> = [
-  { value: "", label: "默认（tiny）" },
-  { value: "tiny", label: "tiny" },
-  { value: "small", label: "small" },
-  { value: "base_plus", label: "base_plus" },
-  { value: "large", label: "large" },
-];
-
 const DIRECTION_META: Record<VideoTrackerDirection, { label: string; title: string }> = {
   forward: { label: "向后 →", title: "向后追踪：追踪到更晚（时间轴更右）的帧" },
   backward: { label: "← 向前", title: "向前追踪：追踪到更早（时间轴更左）的帧" },
   bidirectional: { label: "⇆ 双向", title: "双向追踪：同时向更早与更晚帧追踪" },
 };
 
-function estimateWindowCount(frameSpan: number, modelKey: string): number {
-  const windowSize = modelKey.startsWith("sam3") ? 16 : 300;
-  const frames = Math.max(1, frameSpan + 1);
-  return Math.max(1, Math.ceil(frames / windowSize));
-}
-
-function supportsSeedCapture(modelKey: string): boolean {
-  return modelKey === "sam3_video_interactive" || modelKey === "sam2_video";
-}
-
-function usesSamVariant(modelKey: string): boolean {
-  return modelKey === "sam2_video";
-}
-
-export function visibleTrackerModelOptions(
-  preferNonMockModel: boolean,
-  isDev: boolean,
-  supportedTrackers?: string[],
-): typeof TRACKER_MODEL_OPTIONS {
-  const visible =
-    preferNonMockModel || !isDev
-      ? TRACKER_MODEL_OPTIONS.filter((m) => m.value !== "mock_bbox")
-      : TRACKER_MODEL_OPTIONS;
-  if (supportedTrackers === undefined) return visible;
-  const supported = new Set(supportedTrackers);
-  return visible.filter(
-    (model) =>
-      model.value === "mock_bbox" ||
-      supported.has(model.value) ||
-      (model.value === "sam3_video_combo" &&
-        supported.has("sam3_video") &&
-        supported.has("sam3_video_interactive")),
-  );
-}
-
 const DEFAULT_TRACKER_MEMORY: TrackerDialogMemory = {
   rangePreset: "30",
   direction: "forward",
-  modelKey: "mock_bbox",
+  modelKey: "",
   samVariant: "",
 };
-
-export function resolveTrackerDefaultModel({
-  projectDefaultModel,
-  rememberedModel,
-  preferNonMockModel,
-  options = TRACKER_MODEL_OPTIONS,
-}: {
-  projectDefaultModel?: string | null;
-  rememberedModel?: string | null;
-  preferNonMockModel: boolean;
-  options?: Array<{ value: string }>;
-}): string {
-  const values = new Set(options.map((model) => model.value));
-  if (projectDefaultModel && values.has(projectDefaultModel)) return projectDefaultModel;
-  if (rememberedModel && values.has(rememberedModel)) return rememberedModel;
-  if (preferNonMockModel) {
-    const realModel = options.find((model) => model.value !== "mock_bbox");
-    if (realModel) return realModel.value;
-  }
-  return values.has("mock_bbox") ? "mock_bbox" : (options[0]?.value ?? "");
-}
 
 function hasOption<T extends string>(options: readonly T[], value: unknown): value is T {
   return typeof value === "string" && options.includes(value as T);
@@ -144,8 +65,6 @@ function hasOption<T extends string>(options: readonly T[], value: unknown): val
 function validateTrackerMemory(value: unknown): TrackerDialogMemory | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Partial<TrackerDialogMemory>;
-  const modelValues = TRACKER_MODEL_OPTIONS.map((m) => m.value);
-  const variantValues = SAM_VARIANTS.map((v) => v.value);
   return {
     rangePreset: hasOption(RANGE_PRESETS, raw.rangePreset)
       ? raw.rangePreset
@@ -156,14 +75,8 @@ function validateTrackerMemory(value: unknown): TrackerDialogMemory | null {
       raw.direction === "bidirectional"
         ? raw.direction
         : DEFAULT_TRACKER_MEMORY.direction,
-    modelKey:
-      typeof raw.modelKey === "string" && modelValues.includes(raw.modelKey)
-        ? raw.modelKey
-        : DEFAULT_TRACKER_MEMORY.modelKey,
-    samVariant:
-      typeof raw.samVariant === "string" && variantValues.includes(raw.samVariant)
-        ? raw.samVariant
-        : DEFAULT_TRACKER_MEMORY.samVariant,
+    modelKey: typeof raw.modelKey === "string" ? raw.modelKey : "",
+    samVariant: typeof raw.samVariant === "string" ? raw.samVariant : "",
   };
 }
 
@@ -185,10 +98,7 @@ interface VideoTrackerPropagateDialogProps {
   userId?: string | null;
   samplingStep?: number;
   projectDefaultModel?: string | null;
-  preferNonMockModel?: boolean;
-  supportedTrackers?: string[];
-  textDrivenTrackers?: string[];
-  trackerModelProviders?: Record<string, string[]>;
+  trackerOptions: Array<TrackerOption & { provider?: string }>;
   isPolylineTrack?: boolean;
   submitting: boolean;
   onCancel: () => void;
@@ -225,10 +135,7 @@ export function VideoTrackerPropagateDialog({
   userId,
   samplingStep = 1,
   projectDefaultModel = null,
-  preferNonMockModel = false,
-  supportedTrackers,
-  textDrivenTrackers,
-  trackerModelProviders = {},
+  trackerOptions,
   isPolylineTrack = false,
   submitting,
   onCancel,
@@ -258,32 +165,53 @@ export function VideoTrackerPropagateDialog({
   const textHelpId = useId();
   const [direction, setDirection] = useState<VideoTrackerDirection>("forward");
   const [rangePreset, setRangePreset] = useState<RangePresetValue>("30");
-  const [modelKey, setModelKey] = useState<string>("mock_bbox");
-  const [samVariant, setSamVariant] = useState<string>("");
-  const [outputGeometry, setOutputGeometry] = useState<"" | "bbox" | "polygon" | "mask">("");
+  const [modelKey, setModelKey] = useState("");
+  const [pickedVariant, setPickedVariant] = useState("");
+  const [pickedOutput, setPickedOutput] = useState<"" | "bbox" | "polygon" | "mask">("");
   const [text, setText] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [customRange, setCustomRange] = useState<{ from: number; to: number } | null>(null);
   const [targetClass, setTargetClass] = useState<string>("");
 
-  const modelOptions = useMemo(() => {
-    const available = visibleTrackerModelOptions(
-      preferNonMockModel,
-      import.meta.env.DEV,
-      supportedTrackers,
-    );
-    if (sourceless) return available;
-    return available.filter((model) => model.value !== "sam3_video_combo");
-  }, [preferNonMockModel, sourceless, supportedTrackers]);
+  const modelOptions = useMemo(
+    () =>
+      trackerOptions.filter((option) =>
+        sourceless ? option.text_required || option.seed_modes.length > 0 : !option.discovery_only,
+      ),
+    [trackerOptions, sourceless],
+  );
+  const activeModelOption = modelOptions.find((option) => option.model_key === modelKey);
+  const selectedModelDisabled = !activeModelOption;
+  const textDrivenActive = activeModelOption?.text_required === true;
+  const variants = activeModelOption?.variants ?? [];
+  const samVariant = variants.some(({ value }) => value === pickedVariant) ? pickedVariant : "";
+  const defaultVariant = variants.find(({ value }) => value === activeModelOption?.default_variant);
+  const outputs = activeModelOption?.outputs ?? [];
+  const outputGeometry = pickedOutput && outputs.includes(pickedOutput) ? pickedOutput : "";
+  const seedModes = activeModelOption?.seed_modes;
+  const canSeed = sourceCount < 2 && !!seedModes?.length;
+  const incompatibleSeeds =
+    (seedPointCount > 0 && (!canSeed || !seedModes?.includes("point"))) ||
+    (seedBoxCount > 0 && (!canSeed || !seedModes?.includes("box")));
 
-  const isTextDrivenModel = useMemo(() => {
-    const set = new Set(textDrivenTrackers ?? []);
-    return (value: string) =>
-      set.has(value) || value === "sam3_video" || value === "sam3_video_combo";
-  }, [textDrivenTrackers]);
-  const textDrivenActive = isTextDrivenModel(modelKey);
-  const selectedModelDisabled = !modelOptions.some((model) => model.value === modelKey);
-  const sourcelessLike = sourceless || modelKey === "sam3_video_combo";
+  useEffect(() => {
+    if (!open || !activeModelOption || submitting || tracking) return;
+    if (!canSeed && seedCollecting) onToggleSeedCollecting?.();
+    if (canSeed && seedModes?.length && !seedModes.includes(seedMode)) {
+      onChangeSeedMode?.(seedModes[0]);
+    }
+  }, [
+    open,
+    activeModelOption,
+    submitting,
+    tracking,
+    canSeed,
+    seedModes,
+    seedMode,
+    seedCollecting,
+    onToggleSeedCollecting,
+    onChangeSeedMode,
+  ]);
   const operationScope = sourceCount >= 2 ? "batch" : sourceless ? "canvas" : "single";
   const scopeTitle =
     operationScope === "canvas"
@@ -321,19 +249,17 @@ export function VideoTrackerPropagateDialog({
       readDialogMemory(userId, "trackerPropagate", validateTrackerMemory) ?? DEFAULT_TRACKER_MEMORY;
     setDirection(remembered.direction);
     setRangePreset(remembered.rangePreset);
-    setModelKey(
-      resolveTrackerDefaultModel({
-        projectDefaultModel,
-        rememberedModel: remembered.modelKey,
-        preferNonMockModel,
-        options: modelOptions,
-      }),
-    );
-    setSamVariant(remembered.samVariant);
+    const initialKey =
+      [projectDefaultModel, remembered.modelKey].find(
+        (key) => key && modelOptions.some((option) => option.model_key === key),
+      ) ?? modelOptions[0].model_key;
+    setModelKey(initialKey);
+    setPickedVariant(initialKey === remembered.modelKey ? remembered.samVariant : "");
+    setPickedOutput("");
     setText("");
     setError(null);
     setCustomRange(null);
-  }, [open, preferNonMockModel, projectDefaultModel, userId, modelOptions]);
+  }, [open, projectDefaultModel, userId, modelOptions]);
 
   useEffect(() => {
     if (open) setTargetClass(availableClasses[0] ?? "");
@@ -394,7 +320,9 @@ export function VideoTrackerPropagateDialog({
       }
     : derivedRange;
 
-  const estimatedWindows = estimateWindowCount(range.to - range.from, modelKey);
+  const estimatedWindows = activeModelOption
+    ? Math.ceil((range.to - range.from + 1) / activeModelOption.max_window_frames)
+    : 0;
 
   const displayedSeedTargets = useMemo(() => {
     const targets = [...seedTargets].sort((a, b) => a.targetId - b.targetId);
@@ -442,11 +370,12 @@ export function VideoTrackerPropagateDialog({
       setError("请先填写目标描述，再启动文本驱动追踪。");
       return;
     }
-    if (sourceless && supportsSeedCapture(modelKey) && seedPointCount + seedBoxCount === 0) {
-      setError("请先点击「落点选目标」或「画框选目标」在画布添加种子。");
+    if (incompatibleSeeds) return;
+    if (sourceless && canSeed && seedPointCount + seedBoxCount === 0) {
+      setError("请先在画布上添加目标种子。");
       return;
     }
-    if (sourcelessLike && !availableClasses.includes(targetClass)) {
+    if (sourceless && !availableClasses.includes(targetClass)) {
       setError("请先在上方选择新目标的类别。");
       return;
     }
@@ -456,11 +385,11 @@ export function VideoTrackerPropagateDialog({
         to_frame: range.to,
         model_key: modelKey,
         direction,
-        sam_variant: usesSamVariant(modelKey) ? samVariant || undefined : undefined,
+        sam_variant: samVariant || undefined,
         text: textDrivenActive ? trimmedText : undefined,
         output_geometry: outputGeometry || undefined,
-        target_class_name: sourcelessLike ? targetClass : undefined,
-        target_tool_unit_id: sourcelessLike ? "bbox" : undefined,
+        target_class_name: sourceless ? targetClass : undefined,
+        target_tool_unit_id: sourceless ? "bbox" : undefined,
       });
       writeDialogMemory(userId, "trackerPropagate", {
         rangePreset,
@@ -475,7 +404,6 @@ export function VideoTrackerPropagateDialog({
     }
   };
 
-  const activeModelOption = modelOptions.find((option) => option.value === modelKey);
   const trackingProgressValue =
     trackingWindow && trackingWindow.total > 0
       ? Math.min(100, Math.round((trackingWindow.current / trackingWindow.total) * 100))
@@ -634,7 +562,7 @@ export function VideoTrackerPropagateDialog({
                   </NativeSelect>
                 </div>
 
-                {modelKey !== "mock_bbox" && (
+                {outputs.length > 0 && (
                   <div className="flex min-w-0 flex-col gap-1">
                     <label htmlFor="tracker-output-geometry" className={TRACKER_FIELD_LABEL_CLASS}>
                       输出几何
@@ -646,13 +574,13 @@ export function VideoTrackerPropagateDialog({
                       data-testid="tracker-output-geometry"
                       value={outputGeometry}
                       onChange={(event) =>
-                        setOutputGeometry(event.target.value as typeof outputGeometry)
+                        setPickedOutput(event.target.value as typeof pickedOutput)
                       }
                     >
                       <option value="">跟随轨迹</option>
-                      <option value="mask">掩膜</option>
-                      <option value="polygon">多边形</option>
-                      <option value="bbox">矩形框</option>
+                      {outputs.includes("mask") && <option value="mask">掩膜</option>}
+                      {outputs.includes("polygon") && <option value="polygon">多边形</option>}
+                      {outputs.includes("bbox") && <option value="bbox">矩形框</option>}
                     </NativeSelect>
                   </div>
                 )}
@@ -667,11 +595,16 @@ export function VideoTrackerPropagateDialog({
                   size="sm"
                   wrapperClassName="w-full"
                   value={modelKey}
-                  onChange={(e) => setModelKey(e.target.value)}
-                  disabled={modelOptions.length === 0}
-                  aria-describedby={activeModelOption?.note ? modelHelpId : undefined}
+                  onChange={(e) => {
+                    setModelKey(e.target.value);
+                    setPickedVariant("");
+                    setPickedOutput("");
+                    setError(null);
+                  }}
+                  disabled={submitting || modelOptions.length === 0}
+                  aria-describedby={activeModelOption?.description ? modelHelpId : undefined}
                 >
-                  {modelKey && !modelOptions.some((model) => model.value === modelKey) && (
+                  {modelKey && selectedModelDisabled && (
                     <option value={modelKey} disabled hidden>
                       已选追踪模型（暂不可用）
                     </option>
@@ -682,24 +615,22 @@ export function VideoTrackerPropagateDialog({
                     </option>
                   )}
                   {modelOptions.map((m) => (
-                    <option key={m.value} value={m.value}>
+                    <option key={m.model_key} value={m.model_key}>
                       {m.label}
-                      {trackerModelProviders[m.value]?.length
-                        ? ` · ${trackerModelProviders[m.value].join(" / ")}`
-                        : ""}
+                      {m.provider ? ` · ${m.provider}` : ""}
                     </option>
                   ))}
                 </NativeSelect>
-                {activeModelOption?.note && (
+                {activeModelOption?.description && (
                   <p id={modelHelpId} className={TRACKER_FIELD_HELP_CLASS}>
-                    {activeModelOption.note}
+                    {activeModelOption.description}
                   </p>
                 )}
               </div>
 
-              {(sourcelessLike || usesSamVariant(modelKey)) && (
+              {(sourceless || variants.length > 0) && (
                 <div className="grid grid-cols-1 gap-2 @min-[260px]/tracker-panel:grid-cols-2">
-                  {sourcelessLike && (
+                  {sourceless && (
                     <div className="flex min-w-0 flex-col gap-1">
                       <label htmlFor="tracker-target-class" className={TRACKER_FIELD_LABEL_CLASS}>
                         目标类别
@@ -732,19 +663,22 @@ export function VideoTrackerPropagateDialog({
                     </div>
                   )}
 
-                  {usesSamVariant(modelKey) && (
+                  {variants.length > 0 && (
                     <div className="flex min-w-0 flex-col gap-1">
                       <label htmlFor="tracker-sam-variant" className={TRACKER_FIELD_LABEL_CLASS}>
-                        尺寸
+                        {activeModelOption?.variant_title || "模型变体"}
                       </label>
                       <NativeSelect
                         id="tracker-sam-variant"
                         size="sm"
                         wrapperClassName="w-full"
                         value={samVariant}
-                        onChange={(e) => setSamVariant(e.target.value)}
+                        onChange={(e) => setPickedVariant(e.target.value)}
                       >
-                        {SAM_VARIANTS.map((v) => (
+                        <option value="">
+                          {defaultVariant ? `服务默认（${defaultVariant.label}）` : "服务默认"}
+                        </option>
+                        {variants.map((v) => (
                           <option key={v.value} value={v.value}>
                             {v.label}
                           </option>
@@ -756,7 +690,18 @@ export function VideoTrackerPropagateDialog({
               )}
             </section>
 
-            {(supportsSeedCapture(modelKey) || textDrivenActive) && (
+            {incompatibleSeeds && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 text-xs text-status-caution"
+              >
+                当前模型不支持已采集的种子。请切回原模型或清空种子。
+                <Button size="sm" onClick={onClearSeeds} disabled={submitting}>
+                  清空种子
+                </Button>
+              </div>
+            )}
+            {(canSeed || textDrivenActive) && (
               <section
                 aria-labelledby="tracker-prompt-heading"
                 className={cn(AI_PANEL_SECTION_CLASS, "flex flex-col gap-2")}
@@ -772,7 +717,7 @@ export function VideoTrackerPropagateDialog({
                   </h3>
                 </div>
 
-                {supportsSeedCapture(modelKey) && (
+                {canSeed && (
                   <>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <SegmentedControl
@@ -783,7 +728,7 @@ export function VideoTrackerPropagateDialog({
                         }}
                         disabled={submitting}
                       >
-                        {(["point", "box"] as const).map((m) => (
+                        {seedModes?.map((m) => (
                           <SegmentedControlItem
                             key={m}
                             value={m}
@@ -902,7 +847,7 @@ export function VideoTrackerPropagateDialog({
                       data-testid="tracker-text-input"
                     />
                     <p id={textHelpId} className={TRACKER_FIELD_HELP_CLASS}>
-                      模型按描述在每帧发现并追踪目标。
+                      请描述要追踪的目标。
                     </p>
                   </div>
                 )}
@@ -990,7 +935,8 @@ export function VideoTrackerPropagateDialog({
                 submitting ||
                 selectedModelDisabled ||
                 isPolylineTrack ||
-                (sourcelessLike && !availableClasses.includes(targetClass))
+                incompatibleSeeds ||
+                (sourceless && !availableClasses.includes(targetClass))
               }
             >
               <Icon

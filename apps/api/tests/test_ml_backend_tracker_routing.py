@@ -8,13 +8,60 @@ sam3_video → 声明了它的 backend, 与项目绑定无关。
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+from yoao_inference import extract_capabilities
 
 import pytest
 
 from app.db.models.ml_backend_registry import MLBackendRegistry
 from app.services.ml_backend import MLBackendService
+from app.schemas.video_tracker_job import VideoTrackerPropagateRequest
+from app.services.video_tracking.jobs import _validate_tracker_selection
 from tests.conftest import create_registry_with_pool
 from tests.factory import create_project
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ({"sam_variant": "retired"}, "tracker_variant_unavailable"),
+        ({"output_geometry": "polygon"}, "tracker_output_unsupported"),
+        ({"prompt": {"seeds": 1}}, "invalid_tracker_seed"),
+        ({"prompt": {"seeds": [{"prompts": 1}]}}, "invalid_tracker_seed"),
+        (
+            {"prompt": {"seeds": [{"prompts": [{"bbox": {"x": 0.5}}]}]}},
+            "tracker_seed_unsupported",
+        ),
+    ],
+)
+def test_submission_rechecks_effective_tracker_selection(fields, reason):
+    caps = extract_capabilities(
+        {
+            "models": [
+                {
+                    "id": "point-tracker",
+                    "task": "tracker",
+                    "supported_trackers": ["sam2_video"],
+                    "supported_prompts": ["point"],
+                    "supported_inputs": ["video", "point_prompt"],
+                    "supported_geometric_outputs": ["mask"],
+                    "supported_variants": [
+                        {"key": "sam_variant", "variants": [{"value": "micro"}]}
+                    ],
+                }
+            ]
+        }
+    )
+    backend = SimpleNamespace(health_meta={"capabilities": caps})
+    payload = VideoTrackerPropagateRequest(
+        model_key="sam2_video", from_frame=0, to_frame=10, **fields
+    )
+    with pytest.raises(HTTPException) as exc:
+        _validate_tracker_selection(backend, payload, has_source=True)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["reason"] == reason
 
 
 async def _seed(db, *, name: str, trackers: list[str]) -> MLBackendRegistry:

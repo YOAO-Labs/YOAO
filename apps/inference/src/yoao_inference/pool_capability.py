@@ -67,6 +67,8 @@ _EXCLUDED_FIELDS = frozenset(
         "cache",
         "description",
         "ui_modes",
+        "tracker_ui",
+        "tracker_options",
     }
 )
 
@@ -260,6 +262,20 @@ def _canonicalize_supported_variants(value: Any) -> list[dict]:
             }
         )
     return sorted(axes, key=lambda item: str(item.get("key") or ""))
+
+
+def tracker_execution_schema(model: Mapping[str, Any]) -> dict:
+    """Ignore presentation as in pool routing, but retain axis order for combination rows."""
+    params = to_record(model.get("params"))
+    axes = to_record(model.get("supported_variants"))
+    return {
+        "params": _canonicalize_param_schema(params) if params is not None else None,
+        "supported_variants": (
+            [item for axis in axes for item in _canonicalize_supported_variants([axis])]
+            if isinstance(axes, list)
+            else axes
+        ),
+    }
 
 
 def _canonicalize_models(value: Any) -> list[dict]:

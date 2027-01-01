@@ -4,6 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createWorkbenchLayoutExecutor } from "./workbenchLayoutExecutor";
 import { createWorkspacePreset } from "./workbenchLayoutPresets";
+import {
+  detachedPluginPanelId,
+  type WorkspaceNode,
+  type WorkspaceSnapshot,
+} from "./workbenchLayoutSnapshot";
 
 const BOUNDS = { width: 1600, height: 900 };
 
@@ -363,6 +368,381 @@ describe("workbenchLayoutExecutor camera dock and sidebar alignment", () => {
       ).toBeLessThanOrEqual(1);
     } finally {
       hydrated.unmount();
+    }
+  });
+});
+
+describe("detached plugin panels (A4b)", () => {
+  const KEY_A = "11111111-1111-1111-1111-111111111111:qc_summary";
+  const KEY_B = "22222222-2222-2222-2222-222222222222:attr_audit";
+  const KEY_C = "11111111-1111-1111-1111-111111111111:another";
+  const idA = detachedPluginPanelId(KEY_A);
+  const idB = detachedPluginPanelId(KEY_B);
+
+  function inspectorColumn(snapshot: WorkspaceSnapshot) {
+    function find(node: WorkspaceNode): WorkspaceNode | undefined {
+      if (node.type === "leaf") return;
+      if (
+        node.data.some((child) => child.type === "leaf" && child.data.views.includes("inspector"))
+      )
+        return node;
+      return node.data.map(find).find(Boolean);
+    }
+    const column = find(snapshot.layout.grid.root);
+    if (!column || column.type !== "branch") throw new Error("Inspector split is missing");
+    return column;
+  }
+
+  it("rebuilds the saved split around retained detached tabs on repeated preset replay", () => {
+    const { executor, api, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.tab("plugin-panel", "inspector");
+        executor.detachPluginPanel(KEY_A, "split");
+      });
+      const saved = executor.capture();
+      const column = inspectorColumn(saved);
+      expect(column.data.map((child) => child.type === "leaf" && child.data.views)).toEqual([
+        ["inspector", "plugin-panel"],
+        [idA],
+        ["discussion", "history"],
+      ]);
+      const retained = api.getPanel(idA);
+      act(() => {
+        executor.restore(saved);
+        executor.restore(saved);
+      });
+      expect(api.getPanel(idA)).toBe(retained);
+      expect(inspectorColumn(executor.capture())).toEqual(column);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("retains return anchors during suspension but rebases them after closing the plugin", () => {
+    const overlay = measureOverlay();
+    const { executor, api, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.tab("plugin-panel", "inspector");
+        executor.detachPluginPanel(KEY_A, "split");
+        executor.float("discussion");
+      });
+      const saved = executor.capture().returns.discussion;
+      expect(saved?.dock?.reference).toBe(idA);
+      act(() => executor.syncAvailablePluginPanelKeys([KEY_B]));
+      expect(api.getPanel(idA)).toBeUndefined();
+      expect(executor.capture().returns.discussion).toEqual(saved);
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.hide(idA);
+      });
+      const closed = executor.capture();
+      expect(closed.returns.discussion?.dock?.anchors).not.toContain(idA);
+      expect(closed.returns.discussion?.dock?.reference).not.toBe(idA);
+      act(() => {
+        executor.restore(closed);
+        executor.redock("discussion");
+      });
+      expect(api.getPanel("discussion")?.group).toBe(api.getPanel("history")?.group);
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("keeps nested split dimensions and later edits through partial project changes and reload", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    const reloaded = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B, KEY_C]);
+        executor.tab("plugin-panel", "inspector");
+        executor.detachPluginPanel(KEY_A, "split");
+        executor.detachPluginPanel(KEY_B, "float");
+        api.getPanel(idA)!.group.api.setSize({ height: 318 });
+      });
+      const initial = executor.capture();
+      const host = { activePanelKey: KEY_C, tabOrder: [KEY_C, KEY_B, KEY_A] };
+      act(() => executor.syncAvailablePluginPanelKeys([]));
+      expect(executor.capture().layout.activeGroup).toBe(initial.layout.activeGroup);
+      act(() => {
+        executor.hide("task-queue");
+        executor.show("class-palette");
+        executor.setPluginHostState(host);
+      });
+      const preset = executor.capture();
+      expect(inspectorColumn(preset)).toEqual(inspectorColumn(initial));
+      expect(preset.layout.floatingGroups).toEqual(initial.layout.floatingGroups);
+      expect(preset.layout.activeGroup).toBe(api.getPanel("class-palette")!.group.id);
+      expect(preset.returns[idB]).toEqual(initial.returns[idB]);
+      act(() => {
+        reloaded.executor.syncAvailablePluginPanelKeys([]);
+        reloaded.executor.restore(preset);
+      });
+      expect(reloaded.executor.listDetachedPluginPanelKeys()).toEqual([]);
+      act(() => reloaded.executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B, KEY_C]));
+      expect(inspectorColumn(reloaded.executor.capture())).toEqual(inspectorColumn(initial));
+      expect(reloaded.executor.isVisible("task-queue")).toBe(false);
+      act(() => executor.syncAvailablePluginPanelKeys([KEY_A, KEY_C]));
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+      expect(executor.isVisible("task-queue")).toBe(false);
+      expect(executor.capture().pluginHost).toEqual(host);
+      act(() => {
+        executor.redockPluginPanel(KEY_A);
+        executor.syncAvailablePluginPanelKeys([KEY_B, KEY_C]);
+      });
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_B]);
+      expect(executor.capture().layout.panels[idA]).toBeUndefined();
+      expect(executor.capture().layout.floatingGroups).toEqual(initial.layout.floatingGroups);
+      expect(executor.isVisible("task-queue")).toBe(false);
+    } finally {
+      unmount();
+      reloaded.unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("restores a floated plugin to its split and keeps the nearest surviving dock after a project edit", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.tab("plugin-panel", "inspector");
+        executor.detachPluginPanel(KEY_A, "split");
+      });
+      const group = api.getPanel(idA)!.group.id;
+      act(() => executor.float(idA, { top: 64, left: 88, width: 430, height: 480 }));
+      const saved = executor.capture();
+      expect(saved.returns[idA]).toMatchObject({ group, dock: { direction: "below" } });
+      act(() => {
+        executor.restore(saved);
+        executor.redock(idA);
+      });
+      expect(api.getPanel(idA)!.group.id).toBe(group);
+      expect(inspectorColumn(executor.capture()).data[1]).toMatchObject({
+        type: "leaf",
+        data: { views: [idA] },
+      });
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([]);
+        executor.hide("inspector");
+        executor.hide("task-queue");
+        executor.syncAvailablePluginPanelKeys([KEY_A]);
+      });
+      expect(executor.isVisible("inspector")).toBe(false);
+      expect(executor.isVisible("task-queue")).toBe(false);
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+      const grid = executor.capture().layout.grid.root;
+      if (grid.type !== "branch") throw new Error("Missing desktop grid");
+      const column = grid.data.find((child) => child.type === "branch");
+      expect(column).toMatchObject({
+        data: [
+          { data: { views: ["plugin-panel"] } },
+          { data: { views: [idA] } },
+          { data: { views: ["discussion", "history"] } },
+        ],
+      });
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("replaces suspended intent when applying a different preset and restores floating tab order", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      const closed = executor.capture();
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B, KEY_C]);
+        executor.detachPluginPanel(KEY_A, "float");
+        executor.detachPluginPanel(KEY_B, "split");
+        api.getPanel(idB)!.api.moveTo({
+          group: api.getPanel(idA)!.group,
+          position: "center",
+          index: 0,
+        });
+        api.getPanel(idB)!.api.setActive();
+      });
+      const before = executor.capture();
+      expect(before.layout.floatingGroups?.[0].data?.views).toEqual([idB, idA]);
+      act(() => executor.syncAvailablePluginPanelKeys([KEY_A]));
+      expect(executor.capture().layout.floatingGroups).toEqual(before.layout.floatingGroups);
+      act(() => executor.syncAvailablePluginPanelKeys([]));
+      expect(executor.capture().layout.floatingGroups).toEqual(before.layout.floatingGroups);
+      act(() => {
+        executor.restore(closed);
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B, KEY_C]);
+      });
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([]);
+      expect(executor.capture().layout.floatingGroups).toBeUndefined();
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("keeps a suspended split collapsed when its sidebar is collapsed in another project", () => {
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.tab("plugin-panel", "inspector");
+        executor.detachPluginPanel(KEY_A, "split");
+        executor.syncAvailablePluginPanelKeys([KEY_B]);
+        executor.toggleSide("right");
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+      });
+      expect(executor.getSides().right).toBe("collapsed");
+      expect(api.getPanel(idA)?.group.api.isVisible).toBe(false);
+      act(() => executor.toggleSide("right"));
+      expect(api.getPanel(idA)?.group.api.isVisible).toBe(true);
+      expect(executor.isVisible("plugin-panel")).toBe(true);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("shows only the shared host in compact mode and restores only authorized splits on exit", () => {
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A]);
+        executor.show("plugin-panel");
+        executor.detachPluginPanel(KEY_A, "split");
+      });
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+      act(() => {
+        executor.enterCompact();
+        executor.show("plugin-panel");
+        executor.setPluginHostState({ activePanelKey: KEY_A, tabOrder: [KEY_A] });
+      });
+      expect(executor.isVisible("plugin-panel")).toBe(true);
+      expect(api.getPanel(idA)).toBeUndefined();
+      act(() => executor.exitCompact());
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+      expect(executor.capture().pluginHost?.activePanelKey).toBe(KEY_A);
+      act(() => {
+        executor.enterCompact();
+        executor.syncAvailablePluginPanelKeys([KEY_B]);
+        executor.exitCompact();
+      });
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([]);
+      expect(executor.isVisible("plugin-panel")).toBe(true);
+      act(() => executor.syncAvailablePluginPanelKeys([KEY_A]));
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+      expect(executor.isVisible("plugin-panel")).toBe(false);
+      act(() => executor.redockPluginPanel(KEY_A));
+      expect(executor.isVisible("plugin-panel")).toBe(true);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("focuses a visible detached plugin without reloading its local draft", () => {
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.detachPluginPanel(KEY_A, "split");
+        api.getPanel("canvas")!.group.api.setActive();
+      });
+      const frame = document.createElement("iframe");
+      document.querySelector(`[data-panel="${idA}"]`)!.appendChild(frame);
+      frame.contentDocument!.body.textContent = "未保存的校对草稿";
+
+      act(() => {
+        executor.focusPluginPanel(KEY_A);
+      });
+      expect(api.activePanel?.id).toBe(idA);
+      expect(frame.contentDocument!.body.textContent).toBe("未保存的校对草稿");
+    } finally {
+      unmount();
+    }
+  });
+
+  it("detaches split and floating plugin panels without duplication and redocks cleanly", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.detachPluginPanel(KEY_A, "split");
+      });
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+      expect(api.getPanel(`plugin-detached:${KEY_A}`)).toBeDefined();
+      expect(api.getPanel(`plugin-detached:${KEY_A}`)!.group.api.location.type).toBe("grid");
+
+      act(() => executor.detachPluginPanel(KEY_A, "split"));
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+
+      act(() => executor.detachPluginPanel(KEY_B, "float"));
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A, KEY_B]);
+      expect(api.getPanel(`plugin-detached:${KEY_B}`)!.group.api.location.type).toBe("floating");
+
+      act(() => executor.redockPluginPanel(KEY_B));
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+      expect(api.getPanel(`plugin-detached:${KEY_B}`)).toBeUndefined();
+      expect(executor.capture().layout.panels[`plugin-detached:${KEY_B}`]).toBeUndefined();
+      expect(executor.capture().layout.panels[`plugin-detached:${KEY_A}`]).toBeDefined();
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("suspends unavailable detached panels across projects without losing placement and restores on return", () => {
+    const overlay = measureOverlay();
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]);
+        executor.detachPluginPanel(KEY_A, "split");
+        executor.detachPluginPanel(KEY_B, "float");
+      });
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A, KEY_B]);
+
+      act(() => executor.syncAvailablePluginPanelKeys([]));
+      expect(api.getPanel(`plugin-detached:${KEY_A}`)).toBeUndefined();
+      expect(api.getPanel(`plugin-detached:${KEY_B}`)).toBeUndefined();
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([]);
+
+      const savedWhileSuspended = executor.capture();
+      expect(savedWhileSuspended.layout.panels[`plugin-detached:${KEY_A}`]).toBeDefined();
+      expect(savedWhileSuspended.layout.panels[`plugin-detached:${KEY_B}`]).toBeDefined();
+
+      act(() => executor.syncAvailablePluginPanelKeys([KEY_A, KEY_B]));
+      expect(api.getPanel(`plugin-detached:${KEY_A}`)).toBeDefined();
+      expect(api.getPanel(`plugin-detached:${KEY_B}`)).toBeDefined();
+      expect(executor.listDetachedPluginPanelKeys().sort()).toEqual([KEY_A, KEY_B].sort());
+    } finally {
+      unmount();
+      overlay.mockRestore();
+    }
+  });
+
+  it("preserves detached plugin panels across compact mode transitions", () => {
+    const { api, executor, unmount } = mountExecutor();
+    try {
+      act(() => {
+        executor.syncAvailablePluginPanelKeys([KEY_A]);
+        executor.detachPluginPanel(KEY_A, "split");
+      });
+      expect(api.getPanel(`plugin-detached:${KEY_A}`)).toBeDefined();
+      act(() => {
+        executor.enterCompact();
+        executor.exitCompact();
+      });
+      expect(api.getPanel(`plugin-detached:${KEY_A}`)).toBeDefined();
+      expect(executor.listDetachedPluginPanelKeys()).toEqual([KEY_A]);
+    } finally {
+      unmount();
     }
   });
 });

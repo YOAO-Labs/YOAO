@@ -6,7 +6,7 @@ import {
   type InteractiveInferenceLineage,
 } from "@/api/ml-backends";
 import { useToastStore } from "@/components/ui/Toast";
-import { VARIANT_FIELD_KEYS } from "../components/SchemaForm";
+import { LEGACY_VARIANT_FIELDS } from "@/api/inferenceVariants";
 import { simplifyPolygon } from "../stage/shared/geometry/simplify";
 import { createSamCache, makeSamCacheKey, SAM_CACHE_TTL_MS } from "./useSamCache";
 import { validateCocoRle, type CocoRle } from "../stage/shared/geometry/maskRle";
@@ -929,17 +929,9 @@ function variantSignature(context: Record<string, unknown>): string | null {
 }
 
 function variantLabel(context: Record<string, unknown>): string {
-  const variants = readModelVariants(context);
-  const sam = variants.sam_variant ?? null;
-  const dino = variants.dino_variant ?? null;
-  const segs: string[] = [];
-  if (sam) segs.push(`SAM ${sam}`);
-  if (dino) segs.push(`DINO ${dino}`);
-  for (const [key, value] of Object.entries(variants)) {
-    if (key === "sam_variant" || key === "dino_variant") continue;
-    segs.push(`${key}=${value}`);
-  }
-  return segs.join("/");
+  return Object.entries(readModelVariants(context))
+    .map(([key, value]) => `${key}=${value}`)
+    .join(" / ");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -962,7 +954,7 @@ function readModelVariants(context: Record<string, unknown>): Record<string, str
       if (typeof value === "string") out[key] = value;
     }
   }
-  for (const key of VARIANT_FIELD_KEYS) {
+  for (const key of LEGACY_VARIANT_FIELDS) {
     const value = context[key];
     if (typeof value === "string" && out[key] == null) out[key] = value;
   }
@@ -976,10 +968,7 @@ function normalizePredictContext(context: Record<string, unknown>): {
   const modelVariants = readModelVariants(context);
   const next: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(context)) {
-    if (
-      key === "model_variants" ||
-      VARIANT_FIELD_KEYS.includes(key as (typeof VARIANT_FIELD_KEYS)[number])
-    ) {
+    if (key === "model_variants" || LEGACY_VARIANT_FIELDS.includes(key)) {
       continue;
     }
     next[key] = value;

@@ -4,6 +4,7 @@ import { check, collection, count, facts, query, uuid, type Route, type Row } fr
 import { governancePage } from "./governance-access.ts";
 import {
   array,
+  extensions,
   flag,
   identifier,
   label,
@@ -134,6 +135,7 @@ function panels(projectId: string, scope: "root" | "manager"): Route {
           section(`${installation}:${id}`, name, text(panel.plugin_display_name), [
             ...facts("面板声明", {
               标题: name,
+              扩展点: label(extensions, panel.extension_point ?? "inference"),
               "面板 ID": id,
               说明: text(panel.description),
               "插件 ID": plugin,
@@ -148,7 +150,7 @@ function panels(projectId: string, scope: "root" | "manager"): Route {
               方法: names(panel.methods),
               提案方法: names(panel.proposal_methods),
             }),
-            ...array(panel.rpc_methods).flatMap((method) =>
+            ...array(panel.rpc_methods ?? []).flatMap((method) =>
               facts("方法声明", {
                 方法: text(method.name),
                 说明: text(method.description),

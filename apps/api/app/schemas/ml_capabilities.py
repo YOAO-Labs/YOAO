@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
+from yoao.contracts.inference.tracker_ui import TrackerOption
 from yoao.contracts.task import normalize_task
 from pydantic import field_validator
 
@@ -130,6 +131,7 @@ class CapabilityInstanceItem(BaseModel):
     infra: str = "unknown"
     warmup_endpoint: bool = False
     models: list[InstanceModelItem] = []
+    tracker_options: list[TrackerOption] = Field(default_factory=list)
 
 
 class CapabilityInstancesResponse(BaseModel):

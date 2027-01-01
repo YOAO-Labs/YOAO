@@ -1,6 +1,6 @@
 # 插件机制全栈扩展与工作台 UI 升级 — 执行台账
 
-- Plan: [1798084595_plugin-ui-and-extension-upgrade.md](../../1798084595_plugin-ui-and-extension-upgrade.md)
+- Plan: [1798084595_plugin-ui-and-extension-upgrade.md](../../archive/1798084595_plugin-ui-and-extension-upgrade.md)
 - Main repo base: `1f38f01dd` (`dev`, 2026-12-24)
 - Sibling repo bases:
   - `third-party/Plugin-SDK`: `main` `65db8ce`

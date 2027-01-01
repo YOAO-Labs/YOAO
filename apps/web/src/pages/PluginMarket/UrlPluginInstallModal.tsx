@@ -14,6 +14,7 @@ import {
   type CustomPluginCatalogUpsertRequest,
   type PluginUrlInspectResponse,
 } from "@/api/plugins";
+import { isWorkbenchArchiveUrl, type WorkbenchPluginSource } from "@/api/workbenchPlugins";
 import { Input } from "@/components/shadcn/ui/input";
 import { Select } from "@/components/shadcn/ui/select";
 import { Spinner } from "@/components/shadcn/ui/spinner";
@@ -41,6 +42,7 @@ export interface UrlPluginInstallModalProps {
   isSuperAdmin: boolean;
   onClose: () => void;
   onInstallPersonalTheme: (pref: CustomThemePluginPreference) => void;
+  onInstallWorkbench?: (source: WorkbenchPluginSource) => void;
   onAddCatalogPlugin: (request: CustomPluginCatalogUpsertRequest) => Promise<void> | void;
 }
 
@@ -87,7 +89,7 @@ export function toCatalogManifestFromUrl(
 ): StaticCatalogPluginManifest | null {
   const m = res.manifest;
   if (!res.ok || !m) return null;
-  if (m.extension_point === "theme") return null;
+  if (m.extension_point === "theme" || m.extension_point === "workbench") return null;
   const extPoint = m.extension_point as CustomCatalogExtensionPoint;
   const detectedFiles = toDetectedPluginFiles(res.files);
   const customReadmeLocales = buildLocalizedMarkdown({
@@ -154,9 +156,11 @@ export function UrlPluginInstallModal({
   isSuperAdmin,
   onClose,
   onInstallPersonalTheme,
+  onInstallWorkbench,
   onAddCatalogPlugin,
 }: UrlPluginInstallModalProps): ReactNode {
   const inputRef = useRef<HTMLInputElement>(null);
+  const inspection = useRef(0);
   const [mode, setMode] = useState<AddCatalogMode>("url");
   const [urlInput, setUrlInput] = useState("");
   const [inspecting, setInspecting] = useState(false);
@@ -178,6 +182,13 @@ export function UrlPluginInstallModal({
 
   const runInspection = async (targetUrl: string) => {
     const trimmed = targetUrl.trim();
+    const generation = ++inspection.current;
+    setOutcome(null);
+    setRequestError(null);
+    if (isWorkbenchArchiveUrl(trimmed)) {
+      setInspecting(false);
+      return;
+    }
     if (!trimmed) {
       setOutcome({
         ok: false,
@@ -195,18 +206,19 @@ export function UrlPluginInstallModal({
       return;
     }
     setInspecting(true);
-    setRequestError(null);
     try {
       const res = await pluginsApi.inspectUrl(trimmed);
+      if (generation !== inspection.current) return;
       setOutcome(res);
       if (!res.ok) {
         inputRef.current?.focus();
       }
     } catch (err) {
-      setOutcome(null);
-      setRequestError(err instanceof Error ? err.message : "清单预检请求失败，请稍后重试");
+      if (generation === inspection.current) {
+        setRequestError(err instanceof Error ? err.message : "清单预检请求失败，请稍后重试");
+      }
     } finally {
-      setInspecting(false);
+      if (generation === inspection.current) setInspecting(false);
     }
   };
 
@@ -276,8 +288,13 @@ export function UrlPluginInstallModal({
     event.target.value = "";
   };
 
+  const archiveUrl = isWorkbenchArchiveUrl(urlInput.trim());
   const handleUrlSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (archiveUrl && onInstallWorkbench) {
+      onInstallWorkbench({ url: urlInput.trim() });
+      return;
+    }
     void runInspection(urlInput);
   };
 
@@ -332,12 +349,7 @@ export function UrlPluginInstallModal({
   };
 
   const handleUrlCatalogAdd = async () => {
-    if (
-      !outcome ||
-      !outcome.ok ||
-      !outcome.manifest ||
-      outcome.manifest.extension_point === "theme"
-    ) {
+    if (!outcome?.ok || !outcome.manifest || outcome.manifest.extension_point === "theme") {
       return;
     }
     setRequestError(null);
@@ -359,13 +371,19 @@ export function UrlPluginInstallModal({
   const hasUrlError = Boolean(requestError) || (outcome !== null && !outcome.ok);
   const themePref = outcome ? toCustomThemePreference(outcome) : null;
   const urlCatalogManifest = outcome ? toCatalogManifestFromUrl(outcome) : null;
+  const workbench =
+    outcome?.ok && outcome.manifest?.extension_point === "workbench" ? outcome : null;
 
   const footer = (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs text-muted-foreground">
-        {!isSuperAdmin && mode === "url" && urlCatalogManifest
-          ? "后端扩展目录仅限超级管理员发布，当前为只读预览。"
-          : "仅将插件添加到市场目录，不直接启动服务或容器；真实部署与开关请在插件详情页操作。"}
+        {mode === "url" && (workbench || archiveUrl)
+          ? onInstallWorkbench
+            ? "核验签名与权限后再确认安装。仅添加到目录不会安装或启用插件。"
+            : "当前账号只能预览工作台插件，请联系插件管理员安装。"
+          : !isSuperAdmin && mode === "url" && urlCatalogManifest
+            ? "后端扩展目录仅限超级管理员发布，当前为只读预览。"
+            : "仅将插件添加到市场目录，不直接启动服务或容器；真实部署与开关请在插件详情页操作。"}
       </span>
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -389,16 +407,32 @@ export function UrlPluginInstallModal({
             添加到目录并查看详情
           </Button>
         )}
-        {mode === "url" && urlCatalogManifest && isSuperAdmin && (
+        {mode === "url" && (urlCatalogManifest || workbench) && isSuperAdmin && (
           <Button
             type="button"
             size="sm"
-            variant="primary"
+            variant={workbench ? "default" : "primary"}
             disabled={submittingCatalog}
             onClick={() => void handleUrlCatalogAdd()}
           >
             {submittingCatalog ? <Spinner className="size-3.5" /> : <Icon name="plus" size={13} />}
             {submittingCatalog ? "发布中…" : "添加到插件目录"}
+          </Button>
+        )}
+        {mode === "url" && workbench && onInstallWorkbench && (
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={submittingCatalog}
+            onClick={() =>
+              onInstallWorkbench({
+                url: workbench.source_url,
+                manifestSha256: workbench.manifest_sha256,
+              })
+            }
+          >
+            核验工作台插件包
           </Button>
         )}
         {mode === "manual" && isSuperAdmin && (
@@ -440,7 +474,7 @@ export function UrlPluginInstallModal({
           <>
             <form noValidate onSubmit={handleUrlSubmit} className="flex flex-col gap-2">
               <label htmlFor="plugin-url-input" className="text-xs font-medium text-foreground">
-                Git 仓库地址、子路径或 manifest.json 清单链接
+                Git 仓库地址、子路径、manifest.json 或纯前端插件包链接
               </label>
               <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                 <Input
@@ -448,7 +482,14 @@ export function UrlPluginInstallModal({
                   id="plugin-url-input"
                   type="url"
                   value={urlInput}
-                  onChange={(event) => setUrlInput(event.target.value)}
+                  disabled={submittingCatalog}
+                  onChange={(event) => {
+                    inspection.current++;
+                    setInspecting(false);
+                    setOutcome(null);
+                    setRequestError(null);
+                    setUrlInput(event.target.value);
+                  }}
                   placeholder="https://github.com/owner/repo@v1.0.0 或 .../tree/main/plugins/..."
                   aria-invalid={hasUrlError || undefined}
                   aria-describedby={
@@ -460,18 +501,15 @@ export function UrlPluginInstallModal({
                   type="submit"
                   size="sm"
                   variant="default"
-                  disabled={inspecting}
+                  disabled={inspecting || submittingCatalog || (archiveUrl && !onInstallWorkbench)}
                   className="shrink-0"
                 >
                   {inspecting ? <Spinner className="size-3.5" /> : <Icon name="scan" size={13} />}
-                  {inspecting ? "检测中…" : "检测仓库清单"}
+                  {inspecting ? "检测中…" : archiveUrl ? "核验工作台插件包" : "检测仓库清单"}
                 </Button>
               </div>
               <p id="plugin-url-hint" className="m-0 text-xs text-muted-foreground">
-                离线只读探测 <span className="font-mono text-foreground">manifest.json</span>、
-                <span className="font-mono text-foreground">README.md</span>、
-                <span className="font-mono text-foreground">INSTALL.md</span>{" "}
-                与声明载荷文件，不执行远端脚本，也不立即连接后端或启动容器。
+                只读检测，不执行远端脚本或启动容器。纯前端插件也可使用 .zip、.tar.gz 或 .tgz 直链。
               </p>
 
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -532,7 +570,9 @@ export function UrlPluginInstallModal({
                       category={
                         outcome.manifest.extension_point === "theme"
                           ? "ui_theme"
-                          : outcome.manifest.extension_point
+                          : outcome.manifest.extension_point === "workbench"
+                            ? "workbench_preset"
+                            : outcome.manifest.extension_point
                       }
                       iconSrc={outcome.icon_url}
                       size="md"
@@ -546,7 +586,11 @@ export function UrlPluginInstallModal({
                           v{outcome.manifest.version}
                         </span>
                         <Badge variant={outcome.needs_approval ? "warning" : "success"} dot>
-                          {outcome.needs_approval ? "添加后在详情页部署" : "纯数据免审批"}
+                          {workbench
+                            ? "纯前端工作台插件"
+                            : outcome.needs_approval
+                              ? "添加后在详情页部署"
+                              : "纯数据免审批"}
                         </Badge>
                       </div>
                       <span className="font-mono text-xs text-muted-foreground">

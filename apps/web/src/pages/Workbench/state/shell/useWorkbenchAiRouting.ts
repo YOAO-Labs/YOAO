@@ -8,7 +8,7 @@ import { useProjectPipelines } from "@/hooks/useProjectPipelines";
 import { usePreannotateConfig } from "@/pages/AIPreAnnotate/components/usePreannotateConfig";
 import type { MLBackendResponse } from "@/types";
 import type { VideoMaskCorrectionModel } from "../../stage/VideoMaskCorrectionDialog";
-import { visibleTrackerModelOptions } from "../../stage/VideoTrackerPropagateDialog";
+import type { TrackerOption } from "@yoao/api-types";
 import type { VideoStageControls } from "../../stage/videoStageControls";
 import { useBackendRouting } from "../useBackendRouting";
 import { useBatchBackendSelection } from "../useBatchBackendSelection";
@@ -54,83 +54,44 @@ export function useWorkbenchAiRouting({ projectId, currentProject }: UseWorkbenc
     savedInteractiveBackendId: interactiveBackendPref.savedBackendId ?? null,
     onSaveInteractiveBackend: interactiveBackendPref.save,
   });
-  const trackerModelProviders = useMemo(() => {
-    const providers: Record<string, string[]> = {};
+  const { trackerOptions, correctionModels } = useMemo(() => {
+    const options = new Map<string, TrackerOption & { provider: string }>();
+    const corrections: VideoMaskCorrectionModel[] = [];
     for (const backend of backends) {
       const entry = routing.capIndex[backend.id];
       if (backend.state !== "connected" || !entry?.reachable) continue;
-      for (const tracker of entry.trackers) {
-        (providers[tracker] ??= []).push(backend.name);
-      }
-      if (
-        entry.trackers.includes("sam3_video") &&
-        entry.trackers.includes("sam3_video_interactive")
-      ) {
-        (providers.sam3_video_combo ??= []).push(backend.name);
+      for (const option of entry.trackerOptions) {
+        if (!options.has(option.model_key) || backend.id === currentProject?.ml_backend_id) {
+          options.set(option.model_key, { ...option, provider: backend.name });
+        }
+        if (option.correction) {
+          corrections.push({
+            backendId: backend.id,
+            modelId: option.model_id,
+            modelKey: option.model_key,
+            label: option.correction_label ?? option.label,
+            priority: option.correction_priority,
+            nativeMask: option.correction === "mask",
+            textRequired: option.text_required,
+            maxWindowFrames: option.max_window_frames,
+          });
+        }
       }
     }
-    return providers;
-  }, [backends, routing.capIndex]);
-  const allSupportedTrackers = useMemo(
-    () => Object.keys(trackerModelProviders),
-    [trackerModelProviders],
-  );
+    return { trackerOptions: [...options.values()], correctionModels: corrections };
+  }, [backends, currentProject?.ml_backend_id, routing.capIndex]);
   const { aiUnavailableReason, trackerUnavailableReason } = resolveWorkbenchAiAvailability({
     backends,
     capIndex: routing.capIndex,
     backendsLoading: backendsQ.isLoading,
     backendsError: backendsQ.isError,
     capabilitiesLoading: routing.isLoading,
-    hasTrackers: visibleTrackerModelOptions(true, false, allSupportedTrackers).length > 0,
+    hasTrackers: trackerOptions.length > 0,
   });
   const notifyAiUnavailable = useCallback(
     (reason: string) => pushToast({ msg: "AI 暂不可用", sub: reason, kind: "warning" }),
     [pushToast],
   );
-
-  const correctionModels = useMemo<VideoMaskCorrectionModel[]>(() => {
-    const models = new Map<string, VideoMaskCorrectionModel>();
-    for (const backend of backends) {
-      const entry = routing.capIndex[backend.id];
-      if (backend.state !== "connected" || !entry?.reachable) continue;
-      for (const model of entry.videoModels) {
-        const nativeMask =
-          model.prompts.has("correction_frame") &&
-          model.inputs.has("video") &&
-          model.inputs.has("mask_prompt") &&
-          model.outputs.has("mask");
-        const bboxFallback =
-          model.inputs.has("video") && model.inputs.has("bbox_prompt") && model.outputs.has("mask");
-        if ((!nativeMask && !bboxFallback) || !model.maxWindowFrames) continue;
-        for (const modelKey of model.trackers) {
-          const candidate: VideoMaskCorrectionModel = {
-            backendId: backend.id,
-            modelKey,
-            modelId: model.id,
-            nativeMask,
-            textRequired: model.textDrivenTrackers.has(modelKey),
-            maxWindowFrames: model.maxWindowFrames,
-          };
-          const current = models.get(modelKey);
-          if (!current || (!current.nativeMask && candidate.nativeMask)) {
-            models.set(modelKey, candidate);
-          }
-        }
-      }
-    }
-    return [...models.values()];
-  }, [backends, routing.capIndex]);
-
-  const allTextDrivenTrackers = useMemo(() => {
-    const set = new Set<string>();
-    for (const backend of backends) {
-      const entry = routing.capIndex[backend.id];
-      if (backend.state !== "connected" || !entry?.reachable) continue;
-      for (const tracker of entry.textDrivenTrackers) set.add(tracker);
-    }
-    if (trackerModelProviders.sam3_video_combo) set.add("sam3_video_combo");
-    return [...set];
-  }, [backends, routing.capIndex, trackerModelProviders]);
 
   const projectPipeline = useMemo(
     () => selectProjectPipelineStages(projectPipelinesQ.data, currentProject?.preannotate_pipeline),
@@ -160,13 +121,11 @@ export function useWorkbenchAiRouting({ projectId, currentProject }: UseWorkbenc
     selectedBackend,
     aiModel,
     routing,
-    trackerModelProviders,
-    allSupportedTrackers,
+    trackerOptions,
     aiUnavailableReason,
     trackerUnavailableReason,
     notifyAiUnavailable,
     correctionModels,
-    allTextDrivenTrackers,
     projectPipeline,
     hasProjectPipeline,
     projectPipelineStageCount,

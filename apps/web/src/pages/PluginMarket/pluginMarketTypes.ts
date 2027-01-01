@@ -31,6 +31,7 @@ export { INFERENCE_PLUGIN_INSTALLATIONS_QUERY_KEY };
 export const PLUGIN_CATALOG_STATUS_QUERY_KEY = ["plugins", "catalog-status"] as const;
 export const PLUGIN_REMOTE_CATALOG_QUERY_KEY = ["plugins", "remote-catalog"] as const;
 export const PLUGIN_CUSTOM_CATALOG_QUERY_KEY = ["plugins", "custom-catalog"] as const;
+export const WORKBENCH_INSTALLATIONS_QUERY_KEY = ["workbench-plugins", "installations"] as const;
 export const MANAGEABLE_PLUGIN_INSTANCES_QUERY_KEY = ["plugins", "instances"] as const;
 export const CUSTOM_URL_PLUGINS_QUERY_KEY = (userId: string | null) =>
   ["plugins", "custom-url-installed", userId] as const;
@@ -1073,7 +1074,7 @@ export function validateThemeContrast(payload: DeclarativeThemePayload): {
 export type PluginMarketTab = "catalog" | "mine" | "instances" | "governance";
 export type PluginCatalogView = "catalog" | "enabled";
 export type PluginDetailTab = "overview" | "configure";
-export type CatalogCategoryFilter = "all" | PluginCategory;
+export type CatalogCategoryFilter = "all" | "workbench" | PluginCategory;
 export type GovernanceExtensionFilter = "all" | BackendExtensionPoint;
 export type SourceTierFilter = "all" | ExternalPluginSourceTier;
 export type RuntimeModeFilter =
@@ -1141,6 +1142,7 @@ export function normalizeDetailTab(raw: string | null | undefined): PluginDetail
 }
 const VALID_CATS: readonly CatalogCategoryFilter[] = [
   "all",
+  "workbench",
   "ui_theme",
   "workbench_preset",
   "notification_channel",

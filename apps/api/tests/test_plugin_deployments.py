@@ -3914,26 +3914,31 @@ async def test_postgres_typed_uv_process_identity_and_strict_64_hex_container_id
         entrypoint=["python", "server.py", "--port", "18109"],
         lockfile_sha256="a" * 64,
         entrypoint_sha256="b" * 64,
+        source_tree_sha256="c" * 64,
         resource=cpu_resource,
     )
     proc_gen1: GPUProcessLaunchIdentity = receipt_gen1.to_gpu_process_identity()
     receipt_gen1_dict = receipt_gen1.model_dump(mode="json")
 
-    with pytest.raises(DBAPIError, match="invalid plugin process launch receipt"):
-        async with db_session.begin_nested():
-            await db_session.execute(
-                text(
-                    "SELECT yoao_inference_topology_v1.command_plugin_installation("
-                    "CAST(:id AS uuid), :rev, 'record_launch', CAST(:evidence AS text))"
-                ),
-                {
-                    "id": str(inst_id),
-                    "rev": uv_prepared.installation.revision,
-                    "evidence": json.dumps(
-                        {**receipt_gen1_dict, "start_ticks": "alive"}
+    for invalid in (
+        {"start_ticks": "alive"},
+        {"source_tree_sha256": "bad"},
+        {"source_tree_sha256": None},
+        {"unknown_field": "c" * 64},
+    ):
+        with pytest.raises(DBAPIError, match="invalid plugin process launch receipt"):
+            async with db_session.begin_nested():
+                await db_session.execute(
+                    text(
+                        "SELECT yoao_inference_topology_v1.command_plugin_installation("
+                        "CAST(:id AS uuid), :rev, 'record_launch', CAST(:evidence AS text))"
                     ),
-                },
-            )
+                    {
+                        "id": str(inst_id),
+                        "rev": uv_prepared.installation.revision,
+                        "evidence": json.dumps({**receipt_gen1_dict, **invalid}),
+                    },
+                )
 
     ct_receipt = PluginLaunchReceipt(
         installation_id=container_inst_id,
@@ -4135,6 +4140,7 @@ async def test_postgres_typed_uv_process_identity_and_strict_64_hex_container_id
         "start_ticks": None,
         "launch_generation": 2,
     }
+    del receipt_gen2_dict["source_tree_sha256"]
     uv_recorded_2 = await topo.command_plugin_installation(
         inst_id,
         uv_quiesced_1.installation.revision,

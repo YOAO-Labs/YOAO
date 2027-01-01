@@ -789,11 +789,13 @@ async def serve_authority(ready_fd):
             != {key: value for key, value in offline.items() if key != "secret"}
         ):
             raise SeedSetupRefused("Fixture authority seal changed")
-        runs = state["app"].state.fixture_backends.runs
-        if set(map(str, runs)) != {item["run_id"] for item in offline["providers"]}:
+        backends = state["app"].state.fixture_backends
+        if {(str(run), key) for run, key, _ in backends.providers()} != {
+            (item["run_id"], item["key"]) for item in offline["providers"]
+        }:
             raise SeedSetupRefused("Fixture provider set changed")
         for item in offline["providers"]:
-            provider = runs[UUID(item["run_id"])]
+            provider = backends.runs[UUID(item["run_id"])][item["key"]]
             if (
                 provider.process.pid != item["pid"]
                 or process_start(item["pid"]) != item["start"]
@@ -1118,6 +1120,7 @@ async def serve_authority(ready_fd):
                                     "providers": [
                                         {
                                             "run_id": str(run_id),
+                                            "key": key,
                                             "pid": provider.process.pid,
                                             "start": process_start(
                                                 provider.process.pid
@@ -1126,7 +1129,7 @@ async def serve_authority(ready_fd):
                                             "sealed": False,
                                             "resumed": False,
                                         }
-                                        for run_id, provider in app.state.fixture_backends.runs.items()
+                                        for run_id, key, provider in app.state.fixture_backends.providers()
                                     ],
                                 }
                                 if native_control is not None:
@@ -1182,7 +1185,7 @@ async def serve_authority(ready_fd):
                                     persist_offline()
                                     await app.state.fixture_backends.runs[
                                         UUID(item["run_id"])
-                                    ].control("offline_seal", None)
+                                    ][item["key"]].control("offline_seal", None)
                                     item["sealed"] = True
                                     persist_offline()
                                 await engine.dispose()
@@ -1236,7 +1239,7 @@ async def serve_authority(ready_fd):
                                             state["app"]
                                             .state.fixture_backends.runs[
                                                 UUID(item["run_id"])
-                                            ]
+                                            ][item["key"]]
                                             .control("offline_resume", None)
                                         )
                                         item["resumed"] = True

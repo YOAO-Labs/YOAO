@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 
+from app.services import prediction_originals as originals
 from app.services.content_snapshot import ContentError
 from app.services.dataset_content import content_http_error, key_authority
 from app.services.dataset_references import reference_context, reference_snapshot
@@ -59,13 +60,20 @@ class ReferenceImageOperation:
     provenance_key = "reference_input"
 
     def __init__(self, db, task, actor, request, operation, prompt_source=None):
-        if operation not in {"predict_test", "interactive_predict", "ai_mask_accept"}:
+        if operation not in {
+            "predict_test",
+            "interactive_predict",
+            "ai_mask_accept",
+            "plugin_image_analysis",
+        }:
             raise ValueError("unsupported reference image operation")
         self.db, self.task_id, self.project_id = db, task.id, task.project_id
         self.actor_id, self.operation = actor.id, operation
-        self.key_id = getattr(request.state, "api_key_id", None)
+        self.request = request
+        key_id = getattr(request.state, "api_key_id", None)
+        self.key_id = uuid.UUID(str(key_id)) if key_id is not None else None
         self.scopes = ["tasks:read"]
-        if operation != "predict_test":
+        if operation not in {"predict_test", "plugin_image_analysis"}:
             self.scopes.append("annotations:write")
         self.inputs, self.snapshot, self.url = None, None, None
         self.prompt_source = (
@@ -98,19 +106,18 @@ class ReferenceImageOperation:
             )
         return task
 
-    async def _keys(self, actor):
-        return [
-            await key_authority(self.db, actor, self.key_id, scope)
-            for scope in self.scopes
-        ]
-
     async def capture(self, *, annotations_read=False):
         if annotations_read:
             self.scopes.append("annotations:read")
         task = await self._task()
         actor = await IdentityAccountLockData(self.db).read_actor_status(self.actor_id)
         await self._authorize(self.db, task, actor)
-        self.keys = await self._keys(actor)
+        self.credentials = await originals.capture_credentials(
+            self.db, actor, self.request
+        )
+        if self.key_id is not None:
+            for scope in self.scopes:
+                await key_authority(self.db, actor, self.key_id, scope)
         self.binding = {
             **task_binding(task),
             "reference": await reference_binding(self.db, task),
@@ -153,8 +160,10 @@ class ReferenceImageOperation:
         }
 
     async def validate(self):
+        actor = await originals.reauthorize(
+            self.db, self.credentials, self.actor_id, self.key_id
+        )
         task = await self._task()
-        actor = await IdentityAccountLockData(self.db).read_actor_status(self.actor_id)
         await self._authorize(self.db, task, actor)
         binding = {
             **task_binding(task),
@@ -162,8 +171,7 @@ class ReferenceImageOperation:
         }
         if binding != self.binding or await self._context(task, actor) != self.context:
             raise ContentError("content_binding_changed")
-        if await self._keys(actor) != self.keys:
-            raise ContentError("api_key_authority_revoked", 403)
+        originals.check_clock(self.credentials)
         if self.inputs and self.inputs.record.expires_at <= datetime.now(timezone.utc):
             raise ContentError("prediction_input_expired")
         await self._validate_prompt_source()
@@ -205,10 +213,15 @@ class ReferenceImageOperation:
             raise ContentError("mask_prompt_source_changed")
 
     async def deliver(self, factory):
+        lease_owner_kind = (
+            "predict_test"
+            if self.operation == "plugin_image_analysis"
+            else self.operation
+        )
         self.inputs = await PredictionInputs.create(
             factory,
             owner_id=uuid.uuid4(),
-            owner_kind=self.operation,
+            owner_kind=lease_owner_kind,
             task_id=self.task_id,
         )
         self.url = await self.inputs.upload_snapshot(self.snapshot)
@@ -257,7 +270,6 @@ async def reference_image_operation(
         if task.file_type != "image":
             yield None
             return
-        from app.services import prediction_originals as originals
         from app.services.managed_image_inference import (
             ManagedImageOperation,
             managed_inference_http_error,

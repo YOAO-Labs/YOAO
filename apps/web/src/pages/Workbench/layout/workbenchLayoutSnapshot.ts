@@ -16,6 +16,43 @@ export const PANEL_IDS = [
   "camera-view",
 ] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
+export type DetachedPluginPanelId = `plugin-detached:${string}`;
+export type WorkspacePanelId = PanelId | DetachedPluginPanelId;
+
+export const MAX_DETACHED_PLUGIN_PANELS = 8;
+export const MAX_PLUGIN_HOST_TAB_ORDER = 32;
+export const DETACHED_PLUGIN_PANEL_PREFIX = "plugin-detached:";
+
+const PLUGIN_PANEL_KEY_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+const DETACHED_PLUGIN_PANEL_RE =
+  /^plugin-detached:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+
+export function isPluginPanelKeyString(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 112 && PLUGIN_PANEL_KEY_RE.test(value);
+}
+
+export function isDetachedPluginPanelId(value: unknown): value is DetachedPluginPanelId {
+  return typeof value === "string" && value.length <= 128 && DETACHED_PLUGIN_PANEL_RE.test(value);
+}
+
+export function detachedPluginPanelId(panelKey: string): DetachedPluginPanelId {
+  const id = `${DETACHED_PLUGIN_PANEL_PREFIX}${panelKey}`;
+  if (!isDetachedPluginPanelId(id)) {
+    throw new Error(`Invalid plugin panel key: ${panelKey}`);
+  }
+  return id;
+}
+
+export function parseDetachedPluginPanelId(value: unknown): string | null {
+  if (!isDetachedPluginPanelId(value)) return null;
+  return value.slice(DETACHED_PLUGIN_PANEL_PREFIX.length);
+}
+
+export function isWorkspacePanelId(value: unknown): value is WorkspacePanelId {
+  return isPanelId(value) || isDetachedPluginPanelId(value);
+}
+
 export const TOOL_PANEL_IDS = ["ai-task", "video-tracker", "tri-view", "camera-view"] as const;
 export type ToolPanelId = (typeof TOOL_PANEL_IDS)[number];
 export type CameraPresentation = "floating" | "docked";
@@ -56,15 +93,15 @@ export interface PanelReturn {
   index: number;
   position?: WorkspaceRect;
   dock?: WorkspaceBounds & {
-    reference: PanelId;
-    anchors: PanelId[];
+    reference: WorkspacePanelId;
+    anchors: WorkspacePanelId[];
     direction: "left" | "right" | "above" | "below";
   };
 }
 export interface WorkspaceGroup {
   id: string;
-  views: PanelId[];
-  activeView?: PanelId;
+  views: WorkspacePanelId[];
+  activeView?: WorkspacePanelId;
   locked?: boolean | "no-drop-target";
   hideHeader?: boolean;
 }
@@ -77,21 +114,30 @@ export type WorkspaceLayout = Omit<SerializedDockview, "grid"> & {
     maximizedNode?: { location: number[] };
   };
 };
+export interface WorkspacePluginHostState {
+  activePanelKey?: string | null;
+  tabOrder?: string[];
+}
 export interface WorkspaceSnapshot {
   layout: WorkspaceLayout;
-  returns: Partial<Record<PanelId, PanelReturn>>;
+  returns: Partial<Record<WorkspacePanelId, PanelReturn>>;
   visibilityIntent: Record<ToolPanelId, "shown" | "hidden">;
   cameraPresentation: CameraPresentation;
+  pluginHost?: WorkspacePluginHostState;
 }
 export type WorkspaceEnvelope = {
-  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  schemaVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   snapshot: unknown;
 };
 export type WorkspaceReadOnlyReason = "invalid" | "newer-schema";
-export const WORKSPACE_SCHEMA_VERSION = 9 as const;
+export const WORKSPACE_SCHEMA_VERSION = 10 as const;
 
 const LIMIT = 64 * 1024;
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
+const MAX_TOTAL_PANELS = PANEL_IDS.length + MAX_DETACHED_PLUGIN_PANELS;
+const MAX_PERIPHERAL_PANELS = MAX_TOTAL_PANELS - 1;
+const MAX_TREE_NODES = 88;
+
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Invalid layout object");
@@ -156,9 +202,11 @@ export function sanitizeWorkspaceSnapshot(
     throw new Error("Invalid grid orientation");
   const ids = new Set<string>();
   const visibleIds = new Set<string>();
-  const panels = new Set<PanelId>();
+  const panels = new Set<WorkspacePanelId>();
+  const dynamicPanels = new Set<DetachedPluginPanelId>();
   let nodes = 0;
   let canvasPath: number[] | undefined;
+
   function parseGroup(
     data: unknown,
     floating: boolean,
@@ -170,15 +218,21 @@ export function sanitizeWorkspaceSnapshot(
     if (ids.has(id)) throw new Error("Duplicate layout group");
     ids.add(id);
     if (visible) visibleIds.add(id);
-    if (!Array.isArray(item.views) || item.views.some((p) => !isPanelId(p)))
+    if (!Array.isArray(item.views) || item.views.some((p) => !isWorkspacePanelId(p)))
       throw new Error("Unknown panel");
-    const views = item.views as PanelId[];
-    if (views.length > 13) throw new Error("Too many group panels");
+    const views = item.views as WorkspacePanelId[];
+    if (views.length > MAX_TOTAL_PANELS) throw new Error("Too many group panels");
     if (floating && views.includes("camera-view"))
       throw new Error("Camera gallery must remain docked");
     for (const panel of views) {
       if (panels.has(panel)) throw new Error("Duplicate layout panel");
       panels.add(panel);
+      if (isDetachedPluginPanelId(panel)) {
+        if (id === "parking") {
+          throw new Error("Detached plugin panels cannot be placed in parking");
+        }
+        dynamicPanels.add(panel);
+      }
     }
     if (views.includes("canvas")) {
       if (id !== "canvas" || views.length !== 1 || floating || !visible)
@@ -189,18 +243,20 @@ export function sanitizeWorkspaceSnapshot(
       throw new Error("Parking must remain hidden and docked");
     if (!allowCollapsed && id !== "parking" && !visible)
       throw new Error("Collapsed groups require schema 4");
-    if (item.activeView !== undefined && !views.includes(item.activeView as PanelId))
+    if (item.activeView !== undefined && !views.includes(item.activeView as WorkspacePanelId))
       throw new Error("Invalid active tab");
     return {
       id,
       views: [...views],
-      ...(views.length ? { activeView: (item.activeView ?? views[0]) as PanelId } : {}),
+      ...(views.length ? { activeView: (item.activeView ?? views[0]) as WorkspacePanelId } : {}),
       ...(id === "canvas" ? { locked: true, hideHeader: true } : {}),
       ...(id === "parking" ? { locked: "no-drop-target" as const, hideHeader: true } : {}),
     };
   }
+
   function parseNode(value: unknown, path: number[] = [], parentVisible = true): WorkspaceNode {
-    if (++nodes > 56 || path.length >= 12) throw new Error("Layout tree exceeds limits");
+    if (++nodes > MAX_TREE_NODES || path.length >= 12)
+      throw new Error("Layout tree exceeds limits");
     const node = record(value);
     if (node.visible !== undefined && typeof node.visible !== "boolean")
       throw new Error("Invalid visibility");
@@ -217,7 +273,7 @@ export function sanitizeWorkspaceSnapshot(
       node.type !== "branch" ||
       !Array.isArray(node.data) ||
       node.data.length === 0 ||
-      node.data.length > 13
+      node.data.length > MAX_TOTAL_PANELS
     )
       throw new Error("Invalid layout branch");
     return {
@@ -226,6 +282,7 @@ export function sanitizeWorkspaceSnapshot(
       ...geometry,
     };
   }
+
   const root = parseNode(rawGrid.root);
   const parseRect = (value: unknown): WorkspaceRect => {
     const rect = record(value);
@@ -239,40 +296,66 @@ export function sanitizeWorkspaceSnapshot(
   };
   if (raw.floatingGroups !== undefined && !Array.isArray(raw.floatingGroups))
     throw new Error("Invalid floating groups");
-  if (Array.isArray(raw.floatingGroups) && raw.floatingGroups.length > 13)
+  if (Array.isArray(raw.floatingGroups) && raw.floatingGroups.length > MAX_TOTAL_PANELS)
     throw new Error("Too many floating groups");
   const floatingGroups = (raw.floatingGroups as unknown[] | undefined)?.map((entry) => {
     const group = record(entry);
     if (group.grid !== undefined) throw new Error("Nested floating grids are not supported");
     return { data: parseGroup(group.data, true, true), position: parseRect(group.position) };
   });
-  if (!canvasPath || panels.size !== PANEL_IDS.length || PANEL_IDS.some((p) => !panels.has(p)))
+
+  if (dynamicPanels.size > MAX_DETACHED_PLUGIN_PANELS)
+    throw new Error("Too many detached plugin panels");
+  if (
+    !canvasPath ||
+    PANEL_IDS.some((p) => !panels.has(p)) ||
+    panels.size !== PANEL_IDS.length + dynamicPanels.size
+  )
     throw new Error("Missing core panel");
-  if (ids.size - (ids.has("parking") ? 1 : 0) > 13) throw new Error("Too many layout groups");
+  if (ids.size - (ids.has("parking") ? 1 : 0) > MAX_TOTAL_PANELS)
+    throw new Error("Too many layout groups");
+
   const rawPanels = record(raw.panels);
-  if (Object.keys(rawPanels).length > 13) throw new Error("Too many panels");
-  const cleanPanels = Object.fromEntries(
-    PANEL_IDS.map((id) => {
-      if (record(rawPanels[id]).id !== id) throw new Error("Invalid panel identity");
-      return [
-        id,
-        {
-          id,
-          contentComponent: "workbench-panel",
-          title: PANEL_TITLES[id],
-          renderer:
-            id === "task-queue" ||
-            id === "class-palette" ||
-            id === "history" ||
-            id === "video-chapters" ||
-            id === "track-workbench" ||
-            id === "plugin-panel"
-              ? ("onlyWhenVisible" as const)
-              : ("always" as const),
-        },
-      ];
-    }),
-  );
+  const rawPanelKeys = Object.keys(rawPanels);
+  if (rawPanelKeys.length > MAX_TOTAL_PANELS || rawPanelKeys.length !== panels.size)
+    throw new Error("Too many panels");
+
+  const cleanPanels: Record<
+    string,
+    {
+      id: WorkspacePanelId;
+      contentComponent: "workbench-panel";
+      title: string;
+      renderer: "always" | "onlyWhenVisible";
+    }
+  > = {};
+  for (const id of PANEL_IDS) {
+    if (record(rawPanels[id]).id !== id) throw new Error("Invalid panel identity");
+    cleanPanels[id] = {
+      id,
+      contentComponent: "workbench-panel",
+      title: PANEL_TITLES[id],
+      renderer:
+        id === "task-queue" ||
+        id === "class-palette" ||
+        id === "history" ||
+        id === "video-chapters" ||
+        id === "track-workbench" ||
+        id === "plugin-panel"
+          ? "onlyWhenVisible"
+          : "always",
+    };
+  }
+  for (const dynId of dynamicPanels) {
+    if (record(rawPanels[dynId]).id !== dynId) throw new Error("Invalid dynamic panel identity");
+    cleanPanels[dynId] = {
+      id: dynId,
+      contentComponent: "workbench-panel",
+      title: PANEL_TITLES["plugin-panel"],
+      renderer: "onlyWhenVisible",
+    };
+  }
+
   const rawIntent = input.visibilityIntent === undefined ? {} : record(input.visibilityIntent);
   if (
     Object.keys(rawIntent).some((id) => !TOOL_PANEL_IDS.includes(id as ToolPanelId)) ||
@@ -295,22 +378,33 @@ export function sanitizeWorkspaceSnapshot(
     groupsInSnapshot(root, floatingGroups).has("camera-view")
   )
     throw new Error("Floating cameras require the gallery in parking");
+
   const returns: WorkspaceSnapshot["returns"] = {};
   if (input.returns !== undefined) {
-    for (const [id, value] of Object.entries(record(input.returns))) {
-      if (!isPanelId(id) || id === "canvas") throw new Error("Invalid return panel");
+    const rawReturns = record(input.returns);
+    if (Object.keys(rawReturns).length > MAX_PERIPHERAL_PANELS) {
+      throw new Error("Too many return entries");
+    }
+    for (const [id, value] of Object.entries(rawReturns)) {
+      if (!isWorkspacePanelId(id) || id === "canvas" || !panels.has(id))
+        throw new Error("Invalid return panel");
       const entry = record(value);
       if (id === "camera-view" && entry.position !== undefined)
         throw new Error("Camera gallery cannot return to a native float");
       const group = groupId(entry.group);
       const index = finite(entry.index);
-      if (["canvas", "parking"].includes(group) || !Number.isInteger(index) || index > 12)
+      if (
+        ["canvas", "parking"].includes(group) ||
+        !Number.isInteger(index) ||
+        index > MAX_PERIPHERAL_PANELS
+      )
         throw new Error("Invalid return position");
       let dock: PanelReturn["dock"];
       if (entry.dock !== undefined) {
         const destination = record(entry.dock);
         if (
-          !isPanelId(destination.reference) ||
+          !isWorkspacePanelId(destination.reference) ||
+          !panels.has(destination.reference) ||
           destination.reference === id ||
           !["left", "right", "above", "below"].includes(destination.direction as string)
         )
@@ -318,15 +412,17 @@ export function sanitizeWorkspaceSnapshot(
         if (
           !Array.isArray(destination.anchors) ||
           !destination.anchors.length ||
-          destination.anchors.length > 12 ||
-          destination.anchors.some((anchor) => !isPanelId(anchor) || anchor === id) ||
+          destination.anchors.length > MAX_PERIPHERAL_PANELS ||
+          destination.anchors.some(
+            (anchor) => !isWorkspacePanelId(anchor) || !panels.has(anchor) || anchor === id,
+          ) ||
           new Set(destination.anchors).size !== destination.anchors.length ||
           !destination.anchors.includes(destination.reference)
         )
           throw new Error("Invalid dock return anchors");
         dock = {
           reference: destination.reference,
-          anchors: [...destination.anchors] as PanelId[],
+          anchors: [...destination.anchors] as WorkspacePanelId[],
           direction: destination.direction as NonNullable<PanelReturn["dock"]>["direction"],
           width: finite(destination.width, 1),
           height: finite(destination.height, 1),
@@ -340,6 +436,42 @@ export function sanitizeWorkspaceSnapshot(
       };
     }
   }
+
+  let pluginHost: WorkspacePluginHostState | undefined;
+  if (input.pluginHost !== undefined) {
+    const rawHost = record(input.pluginHost);
+    for (const k of Object.keys(rawHost)) {
+      if (k !== "activePanelKey" && k !== "tabOrder") {
+        throw new Error("Invalid pluginHost field");
+      }
+    }
+    let activePanelKey: string | null | undefined;
+    if (rawHost.activePanelKey !== undefined && rawHost.activePanelKey !== null) {
+      if (!isPluginPanelKeyString(rawHost.activePanelKey)) {
+        throw new Error("Invalid pluginHost.activePanelKey");
+      }
+      activePanelKey = rawHost.activePanelKey;
+    } else if (rawHost.activePanelKey === null) {
+      activePanelKey = null;
+    }
+    let tabOrder: string[] | undefined;
+    if (rawHost.tabOrder !== undefined) {
+      if (
+        !Array.isArray(rawHost.tabOrder) ||
+        rawHost.tabOrder.length > MAX_PLUGIN_HOST_TAB_ORDER ||
+        rawHost.tabOrder.some((k) => !isPluginPanelKeyString(k)) ||
+        new Set(rawHost.tabOrder).size !== rawHost.tabOrder.length
+      ) {
+        throw new Error("Invalid pluginHost.tabOrder");
+      }
+      tabOrder = [...rawHost.tabOrder];
+    }
+    pluginHost = {
+      ...(activePanelKey !== undefined ? { activePanelKey } : {}),
+      ...(tabOrder !== undefined ? { tabOrder } : {}),
+    };
+  }
+
   let maximizedNode: { location: number[] } | undefined;
   if (rawGrid.maximizedNode !== undefined) {
     const path = record(rawGrid.maximizedNode).location;
@@ -370,14 +502,15 @@ export function sanitizeWorkspaceSnapshot(
     returns,
     visibilityIntent,
     cameraPresentation,
+    ...(pluginHost ? { pluginHost } : {}),
   };
 }
 
 function groupsInSnapshot(
   root: WorkspaceNode,
   floatingGroups: Array<{ data: WorkspaceGroup }> | undefined,
-): Map<PanelId, string> {
-  const locations = new Map<PanelId, string>();
+): Map<WorkspacePanelId, string> {
+  const locations = new Map<WorkspacePanelId, string>();
   const visit = (node: WorkspaceNode) => {
     if (node.type === "branch") return node.data.forEach(visit);
     if (node.data.id !== "parking")
@@ -392,6 +525,10 @@ function groupsInSnapshot(
 
 function upgradeLegacySnapshot(value: unknown, version: number): unknown {
   const snapshot = structuredClone(record(value));
+  if (version === 9) {
+    if ("pluginHost" in snapshot) throw new Error("pluginHost requires schema 10");
+    return snapshot;
+  }
   const layout = record(snapshot.layout);
   const grid = record(layout.grid);
   const panels = record(layout.panels);
@@ -586,7 +723,8 @@ export function readWorkspaceEnvelope(
       envelope.schemaVersion !== 6 &&
       envelope.schemaVersion !== 7 &&
       envelope.schemaVersion !== 8 &&
-      envelope.schemaVersion !== 9
+      envelope.schemaVersion !== 9 &&
+      envelope.schemaVersion !== 10
     )
       throw new Error("Unsupported layout schema");
     if (envelope.schemaVersion >= 5) {

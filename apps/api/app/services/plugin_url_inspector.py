@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import ipaddress
 import json
 import math
 import re
+import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import PurePosixPath
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, quote, urlparse
 
 import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from yoao.contracts.inference.plugin import InferenceExtensionManifestV1
+from yoao.contracts.plugin import WorkbenchExtensionManifestV1
 from yoao.contracts.plugin.assets import validate_plugin_icon_path
 from yoao.contracts.plugin.manifest import EXTENSION_MANIFEST_SCHEMA, MAX_MANIFEST_BYTES
 from yoao.contracts.plugin.ui import check_plugin_ui_compatibility
+from yoao_inference.host_guard import InferenceHostDenied, build_pinned_http_transport
 
 from app.modules.identity.preference_models import validate_theme_tokens_map
 from app.services.plugin_icon_store import (
@@ -99,6 +104,7 @@ _PROTOCOLS_BY_POINT: dict[str, tuple[str, ...]] = {
     "trainer": ("yoao-trainer/v1",),
     "format_adapter": ("yoao-format-adapter/stdio-v1",),
     "theme": ("yoao-theme/v1",),
+    "workbench": ("yoao-workbench/v1",),
 }
 
 _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
@@ -121,6 +127,7 @@ _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
     "trainer": frozenset({"train", "evaluate", "preview", "export_weights"}),
     "format_adapter": frozenset({"import", "export"}),
     "theme": frozenset({"light", "dark", "theme.light", "theme.dark", "wcag-aa"}),
+    "workbench": frozenset({"workbench_panel"}),
 }
 
 _TOP_LEVEL_MANIFEST_KEYS = frozenset(
@@ -261,7 +268,9 @@ def append_detected_doc_files(
 
 class InspectedManifestSummaryOut(BaseModel):
     manifest_schema: str
-    extension_point: Literal["inference", "trainer", "format_adapter", "theme"]
+    extension_point: Literal[
+        "inference", "trainer", "format_adapter", "theme", "workbench"
+    ]
     plugin_id: str
     version: str
     display_name: str
@@ -287,6 +296,7 @@ class PluginUrlInspectResponse(BaseModel):
     normalized_source: str | None = None
     pinned_ref: str | None = None
     content_hash: str | None = None
+    manifest_sha256: str | None = None
     execution: (
         Literal["data", "container", "direct", "local_process", "stdio"] | None
     ) = None
@@ -528,26 +538,29 @@ def validate_extension_manifest_v1(
             raise ValueError("entrypoint must not invoke a shell executable")
 
     raw_ui = parsed.get("ui")
-    if raw_ui is not None and point != "inference":
+    if raw_ui is not None and point not in ("inference", "workbench"):
         raise ValueError(
-            f"manifest ui declaration is only supported for extension_point='inference', not {point!r}"
+            f"manifest ui declaration is only supported for extension_point='inference' or 'workbench', not {point!r}"
         )
 
-    if point == "inference":
-        if raw_ui is not None:
-            compat = check_plugin_ui_compatibility(raw_ui)
-            if not compat.compatible:
-                missing_str = ", ".join(
-                    compat.missing_capabilities
-                    or compat.unsupported_features
-                    or compat.errors
-                )
-                raise ValueError(
-                    f"incompatible plugin ui declaration (missing/unsupported: {missing_str})"
-                )
-        InferenceExtensionManifestV1.model_validate(parsed)
+    if point in ("inference", "workbench") and raw_ui is not None:
+        compat = check_plugin_ui_compatibility(raw_ui)
+        if not compat.compatible:
+            missing_str = ", ".join(
+                compat.missing_capabilities
+                or compat.unsupported_features
+                or compat.errors
+            )
+            raise ValueError(
+                f"incompatible plugin ui declaration (missing/unsupported: {missing_str})"
+            )
 
-    if point != "theme" and point != "inference" and entrypoint is None:
+    if point == "inference":
+        InferenceExtensionManifestV1.model_validate(parsed)
+    elif point == "workbench":
+        WorkbenchExtensionManifestV1.model_validate(parsed)
+
+    if point not in ("theme", "inference", "workbench") and entrypoint is None:
         raise ValueError(f"{point} manifest requires entrypoint")
 
     icon = validate_plugin_icon_path(parsed.get("icon"))
@@ -770,23 +783,83 @@ def resolve_source_layout(
     )
 
 
-async def default_http_fetcher(url: str, max_bytes: int) -> tuple[int, bytes]:
-    """Fetch a single static text file with strict size cap and no redirects to private IPs."""
-    timeout = httpx.Timeout(8.0, connect=4.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-        resp = await client.get(
-            url,
-            headers={
-                "User-Agent": "YOAO-Plugin-Inspector/1.0",
-                "Accept": "application/json, text/plain, text/markdown;q=0.9",
-            },
-        )
-        if resp.status_code != 200:
-            return resp.status_code, b""
-        content = resp.content
-        if len(content) > max_bytes:
-            return 413, b""
-        return 200, content
+async def default_http_fetcher(
+    url: str,
+    max_bytes: int,
+    *,
+    allow_internal: bool = False,
+    security_profile: str = "default",
+    trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
+) -> tuple[int, bytes]:
+    """Pin the checked addresses for this request; never follow redirects or inflate HTTP bodies."""
+    try:
+        target = httpx.URL(url)
+        host = target.raw_host.decode("ascii")
+        if (
+            not host
+            or target.userinfo
+            or target.fragment
+            or target.scheme not in ("http", "https")
+            or (target.port is not None and not 1 <= target.port <= 65535)
+        ):
+            return 400, b""
+        async with asyncio.timeout(10):
+            records = await asyncio.get_running_loop().getaddrinfo(
+                host, target.port, type=socket.SOCK_STREAM
+            )
+            addresses = [str(record[4][0]) for record in records]
+            if any(_is_hard_blocked_url_host(ip) for ip in addresses):
+                return 403, b""
+            allow_lan = (
+                allow_internal
+                and security_profile == "default"
+                and _is_rfc1918_or_loopback_host(host)
+            )
+            trusted = (
+                trusted_internal_networks
+                if allow_internal and security_profile == "strict"
+                else ()
+            )
+            transport = build_pinned_http_transport(
+                security_profile="default" if allow_lan else "strict",
+                trusted_internal_networks=tuple(trusted),
+                resolver=lambda _: addresses,
+            )
+            async with (
+                httpx.AsyncClient(
+                    timeout=httpx.Timeout(8.0, connect=4.0),
+                    follow_redirects=False,
+                    trust_env=False,
+                    transport=transport,
+                ) as client,
+                client.stream(
+                    "GET",
+                    target,
+                    headers={
+                        "User-Agent": "YOAO-Plugin-Inspector/1.0",
+                        "Accept-Encoding": "identity",
+                    },
+                ) as resp,
+            ):
+                if resp.status_code != 200:
+                    return resp.status_code, b""
+                if (
+                    resp.headers.get("content-encoding", "identity").lower()
+                    != "identity"
+                ):
+                    return 415, b""
+                body = bytearray()
+                async for chunk in resp.aiter_raw():
+                    if len(body) + len(chunk) > max_bytes:
+                        return 413, b""
+                    body.extend(chunk)
+                return 200, bytes(body)
+    except InferenceHostDenied:
+        return 403, b""
+    except (httpx.InvalidURL, UnicodeError):
+        return 400, b""
+    except (TimeoutError, OSError, httpx.HTTPError):
+        return 502, b""
 
 
 def contrast_ratio_hex(fg_hex: str, bg_hex: str) -> float | None:
@@ -822,7 +895,7 @@ async def inspect_plugin_url(
     allow_internal: bool = False,
     security_profile: str = "default",
     trusted_internal_networks: tuple[str, ...] | frozenset[str] = (),
-    fetcher: UrlFetcher = default_http_fetcher,
+    fetcher: UrlFetcher | None = None,
     db: AsyncSession | None = None,
     icon_publisher: Callable[[SanitizedPluginIcon], Awaitable[str]] | None = None,
 ) -> PluginUrlInspectResponse:
@@ -899,6 +972,13 @@ async def inspect_plugin_url(
             source_url=raw_url,
         )
 
+    if fetcher is None:
+        fetcher = partial(
+            default_http_fetcher,
+            allow_internal=allow_internal,
+            security_profile=security_profile,
+            trusted_internal_networks=trusted_internal_networks,
+        )
     manifest_bytes: bytes | None = None
     active_base = layout.raw_base_urls[0]
     manifest_status = 404
@@ -1023,7 +1103,7 @@ async def inspect_plugin_url(
     if declared_icon is not None:
         try:
             i_code, i_body = await fetcher(
-                f"{active_base}/{declared_icon}", MAX_ICON_BYTES + 1
+                f"{active_base}/{quote(declared_icon)}", MAX_ICON_BYTES + 1
             )
         except httpx.HTTPError:
             i_code, i_body = 502, b""
@@ -1191,6 +1271,16 @@ async def inspect_plugin_url(
             "仅写入当前登录账号 ui.custom_url_plugins 与 active_theme_plugin 偏好，零脚本执行，零网络出站"
         ]
         execution_summary = "纯声明式数据扩展（yoao-theme/v1，execution: data），不运行任何脚本或进程，全角色免超管审批可直接安装启用。"
+    elif manifest.extension_point == "workbench":
+        execution = "data"
+        grants = [
+            "纯前端沙箱工作台面板（yoao-workbench/v1），仅在本地隔离 Worker 中运行预构建脚本",
+            "安装需核验 Ed25519 分离签名并单次确认权限，不创建推理实例、服务池或 GPU 占用",
+            "项目启用后仅读取获准的当前任务摘要字段，不接触原图、媒体地址或凭据",
+        ]
+        execution_summary = (
+            "纯前端沙箱工作台插件（yoao-workbench/v1），无需部署节点、模型或后端服务。"
+        )
     elif manifest.extension_point == "format_adapter":
         execution = "stdio"
         from app.services.mask_formats.stdio_runner import probe_isolation_environment
@@ -1234,7 +1324,7 @@ async def inspect_plugin_url(
         can_install = True
     elif manifest.artifact:
         can_install = True
-    elif manifest.extension_point == "format_adapter":
+    elif manifest.extension_point in ("format_adapter", "workbench"):
         can_install = True
     else:
         install_ineligible_reason = (
@@ -1247,6 +1337,9 @@ async def inspect_plugin_url(
         normalized_source=layout.normalized_source,
         pinned_ref=layout.pinned_ref,
         content_hash=content_hash,
+        manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest()
+        if manifest.extension_point == "workbench"
+        else None,
         execution=execution,
         needs_approval=not is_data_only,
         approval_fingerprint=None if is_data_only else f"ap1-{content_hash[:16]}",

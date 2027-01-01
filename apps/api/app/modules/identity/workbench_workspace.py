@@ -1,6 +1,7 @@
 """The bounded, application-owned subset of Dockview 8 layout persistence."""
 
 import json
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -13,7 +14,22 @@ WorkspaceContext = Literal[
     "review:video",
     "review:3d",
 ]
-PanelId = Literal[
+FIXED_PANEL_IDS = (
+    "canvas",
+    "task-queue",
+    "class-palette",
+    "inspector",
+    "discussion",
+    "history",
+    "ai-task",
+    "video-tracker",
+    "video-chapters",
+    "track-workbench",
+    "plugin-panel",
+    "tri-view",
+    "camera-view",
+)
+FixedPanelId = Literal[
     "canvas",
     "task-queue",
     "class-palette",
@@ -28,6 +44,19 @@ PanelId = Literal[
     "tri-view",
     "camera-view",
 ]
+FIXED_PANEL_SET = frozenset(FIXED_PANEL_IDS)
+PLUGIN_PANEL_KEY_PATTERN = (
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r":[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+)
+DETACHED_PLUGIN_PANEL_PATTERN = (
+    r"^plugin-detached:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r":[a-z0-9]+(?:[._-][a-z0-9]+)*$"
+)
+_DETACHED_PLUGIN_PANEL_RE = re.compile(DETACHED_PLUGIN_PANEL_PATTERN)
+_PLUGIN_PANEL_KEY_RE = re.compile(PLUGIN_PANEL_KEY_PATTERN)
+
+PanelId = Annotated[str, Field(min_length=1, max_length=128)]
 GroupId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 PresetId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
 CORE_PANELS = {"canvas", "task-queue", "class-palette", "inspector", "discussion"}
@@ -37,9 +66,25 @@ HISTORY_PANELS = {"history"}
 CHAPTER_PANELS = {"video-chapters"}
 TRACK_WORKBENCH_PANELS = {"track-workbench"}
 PLUGIN_PANELS = {"plugin-panel"}
+MAX_DETACHED_PLUGIN_PANELS = 8
+MAX_PLUGIN_HOST_TAB_ORDER = 32
 MAX_SNAPSHOT_BYTES = 64 * 1024
 MAX_NAMED_PRESETS = 5
 MAX_PRESET_NAME_LENGTH = 40
+
+
+def is_detached_plugin_panel_id(value: str) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) <= 128
+        and _DETACHED_PLUGIN_PANEL_RE.fullmatch(value) is not None
+    )
+
+
+def _validate_panel_token(value: str) -> str:
+    if value in FIXED_PANEL_SET or is_detached_plugin_panel_id(value):
+        return value
+    raise ValueError(f"invalid panel identifier: {value!r}")
 
 
 class WorkspaceModel(BaseModel):
@@ -55,15 +100,25 @@ class WorkspacePosition(WorkspaceModel):
 
 class WorkspaceDockReturn(WorkspaceModel):
     reference: PanelId
-    anchors: list[PanelId] = Field(min_length=1, max_length=12)
+    anchors: list[PanelId] = Field(min_length=1, max_length=20)
     direction: Literal["left", "right", "above", "below"]
     width: float = Field(gt=0, le=1_000_000)
     height: float = Field(gt=0, le=1_000_000)
 
+    @field_validator("reference")
+    @classmethod
+    def _valid_ref(cls, value: str) -> str:
+        return _validate_panel_token(value)
+
+    @field_validator("anchors")
+    @classmethod
+    def _valid_anchors(cls, values: list[str]) -> list[str]:
+        return [_validate_panel_token(v) for v in values]
+
 
 class WorkspaceReturn(WorkspaceModel):
     group: GroupId
-    index: int = Field(ge=0, le=12)
+    index: int = Field(ge=0, le=20)
     position: WorkspacePosition | None = None
     dock: WorkspaceDockReturn | None = None
 
@@ -76,10 +131,22 @@ class WorkspaceReturn(WorkspaceModel):
 
 class WorkspaceGroup(WorkspaceModel):
     id: GroupId
-    views: list[PanelId] = Field(max_length=13)
+    views: list[PanelId] = Field(max_length=21)
     activeView: PanelId | None = None
     locked: bool | Literal["no-drop-target"] | None = None
     hideHeader: bool | None = None
+
+    @field_validator("views")
+    @classmethod
+    def _valid_views(cls, values: list[str]) -> list[str]:
+        return [_validate_panel_token(v) for v in values]
+
+    @field_validator("activeView")
+    @classmethod
+    def _valid_active(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_panel_token(value)
 
     @model_validator(mode="after")
     def _legal_group(self):
@@ -101,7 +168,7 @@ class WorkspaceLeaf(WorkspaceModel):
 
 class WorkspaceBranch(WorkspaceModel):
     type: Literal["branch"]
-    data: list["WorkspaceNode"] = Field(min_length=1, max_length=13)
+    data: list["WorkspaceNode"] = Field(min_length=1, max_length=21)
     size: float | None = Field(default=None, ge=0)
     visible: bool | None = None
 
@@ -110,7 +177,7 @@ WorkspaceNode = Annotated[WorkspaceLeaf | WorkspaceBranch, Field(discriminator="
 
 
 class WorkspaceMaximizedNode(WorkspaceModel):
-    location: list[Annotated[int, Field(ge=0, le=12)]] = Field(max_length=12)
+    location: list[Annotated[int, Field(ge=0, le=20)]] = Field(max_length=12)
 
 
 class WorkspaceGrid(WorkspaceModel):
@@ -127,6 +194,11 @@ class WorkspacePanel(WorkspaceModel):
     title: str | None = Field(default=None, max_length=128)
     renderer: Literal["always", "onlyWhenVisible"]
 
+    @field_validator("id")
+    @classmethod
+    def _valid_id(cls, value: str) -> str:
+        return _validate_panel_token(value)
+
 
 class WorkspaceFloatingGroup(WorkspaceModel):
     data: WorkspaceGroup
@@ -135,16 +207,51 @@ class WorkspaceFloatingGroup(WorkspaceModel):
 
 class WorkspaceLayout(WorkspaceModel):
     grid: WorkspaceGrid
-    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=13)
+    panels: dict[PanelId, WorkspacePanel] = Field(min_length=5, max_length=21)
     activeGroup: GroupId | None = None
     floatingGroups: list[WorkspaceFloatingGroup] = Field(
-        default_factory=list, max_length=13
+        default_factory=list, max_length=21
     )
+
+    @field_validator("panels")
+    @classmethod
+    def _valid_panel_keys(
+        cls, value: dict[str, WorkspacePanel]
+    ) -> dict[str, WorkspacePanel]:
+        for key in value:
+            _validate_panel_token(key)
+        return value
+
+
+class WorkspacePluginHostState(WorkspaceModel):
+    activePanelKey: str | None = Field(default=None, max_length=112)
+    tabOrder: list[str] = Field(
+        default_factory=list, max_length=MAX_PLUGIN_HOST_TAB_ORDER
+    )
+
+    @field_validator("activePanelKey")
+    @classmethod
+    def _valid_active_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if _PLUGIN_PANEL_KEY_RE.fullmatch(value) is None:
+            raise ValueError("invalid pluginHost.activePanelKey")
+        return value
+
+    @field_validator("tabOrder")
+    @classmethod
+    def _valid_tab_order(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)):
+            raise ValueError("pluginHost.tabOrder must not contain duplicates")
+        for item in values:
+            if len(item) > 112 or _PLUGIN_PANEL_KEY_RE.fullmatch(item) is None:
+                raise ValueError(f"invalid pluginHost.tabOrder key: {item!r}")
+        return values
 
 
 class WorkspaceSnapshot(WorkspaceModel):
     layout: WorkspaceLayout
-    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=12)
+    returns: dict[PanelId, WorkspaceReturn] = Field(max_length=20)
     visibilityIntent: (
         dict[
             Literal["ai-task", "video-tracker", "tri-view", "camera-view"],
@@ -153,6 +260,16 @@ class WorkspaceSnapshot(WorkspaceModel):
         | None
     ) = None
     cameraPresentation: Literal["floating", "docked"] | None = None
+    pluginHost: WorkspacePluginHostState | None = None
+
+    @field_validator("returns")
+    @classmethod
+    def _valid_return_keys(
+        cls, value: dict[str, WorkspaceReturn]
+    ) -> dict[str, WorkspaceReturn]:
+        for key in value:
+            _validate_panel_token(key)
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -169,7 +286,7 @@ class WorkspaceSnapshot(WorkspaceModel):
 
 
 class WorkspaceContextEnvelope(WorkspaceModel):
-    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
+    schemaVersion: Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     snapshot: WorkspaceSnapshot
 
     @field_validator("schemaVersion", mode="before")
@@ -183,25 +300,56 @@ class WorkspaceContextEnvelope(WorkspaceModel):
     def _version_grammar(self):
         snapshot = self.snapshot
         layout = snapshot.layout
-        expected = CORE_PANELS | TOOL_PANELS if self.schemaVersion >= 3 else CORE_PANELS
+        expected_fixed = (
+            CORE_PANELS | TOOL_PANELS if self.schemaVersion >= 3 else CORE_PANELS
+        )
         if self.schemaVersion >= 5:
-            expected |= THREE_D_PANELS
+            expected_fixed |= THREE_D_PANELS
         if self.schemaVersion >= 6:
-            expected |= HISTORY_PANELS
+            expected_fixed |= HISTORY_PANELS
         if self.schemaVersion >= 7:
-            expected |= CHAPTER_PANELS
+            expected_fixed |= CHAPTER_PANELS
         if self.schemaVersion >= 8:
-            expected |= TRACK_WORKBENCH_PANELS
+            expected_fixed |= TRACK_WORKBENCH_PANELS
         if self.schemaVersion >= 9:
-            expected |= PLUGIN_PANELS
-        max_panels = len(expected)
-        max_peripheral = max_panels - 1
-        if set(layout.panels) != expected:
+            expected_fixed |= PLUGIN_PANELS
+
+        panel_keys = set(layout.panels)
+        dynamic_panels = {p for p in panel_keys if is_detached_plugin_panel_id(p)}
+        fixed_panels = panel_keys - dynamic_panels
+
+        if self.schemaVersion < 10:
+            if dynamic_panels:
+                raise ValueError(
+                    "detached plugin panels require schemaVersion 10 or later"
+                )
+            if snapshot.pluginHost is not None:
+                raise ValueError("pluginHost requires schemaVersion 10 or later")
+        else:
+            if len(dynamic_panels) > MAX_DETACHED_PLUGIN_PANELS:
+                raise ValueError("too many detached plugin panels")
+
+        if fixed_panels != expected_fixed:
             raise ValueError("panel set does not match schemaVersion")
+
+        allowed_panels = expected_fixed | dynamic_panels
+        max_panels = (
+            len(expected_fixed) + MAX_DETACHED_PLUGIN_PANELS
+            if self.schemaVersion >= 10
+            else len(expected_fixed)
+        )
+        max_peripheral = max_panels - 1
+
         if any(key != panel.id for key, panel in layout.panels.items()):
             raise ValueError("panel map keys must match panel IDs")
         if layout.panels["canvas"].renderer != "always":
             raise ValueError("canvas must use the always renderer")
+        for dyn_id in dynamic_panels:
+            if layout.panels[dyn_id].renderer != "onlyWhenVisible":
+                raise ValueError(
+                    "detached plugin panels must use onlyWhenVisible renderer"
+                )
+
         if snapshot.visibilityIntent is not None and self.schemaVersion < 3:
             raise ValueError("visibilityIntent requires schemaVersion 3 or later")
         if self.schemaVersion < 5:
@@ -217,9 +365,10 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             raise ValueError(
                 "schemaVersion 5 requires camera presentation and tool visibility"
             )
+
         if (
             "canvas" in snapshot.returns
-            or not set(snapshot.returns) <= expected
+            or not set(snapshot.returns) <= allowed_panels
             or len(snapshot.returns) > max_peripheral
         ):
             raise ValueError("returns can only describe peripheral panels")
@@ -231,34 +380,37 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             if destination.dock is not None and (
                 self.schemaVersion < 5
                 or destination.dock.reference == panel
-                or destination.dock.reference not in expected
+                or destination.dock.reference not in allowed_panels
                 or destination.dock.reference not in destination.dock.anchors
                 or panel in destination.dock.anchors
-                or not set(destination.dock.anchors) <= expected
+                or not set(destination.dock.anchors) <= allowed_panels
                 or len(destination.dock.anchors) > max_peripheral
                 or len(set(destination.dock.anchors)) != len(destination.dock.anchors)
             ):
                 raise ValueError("invalid dock return")
 
+        max_nodes = (
+            88
+            if self.schemaVersion >= 10
+            else 56
+            if self.schemaVersion >= 9
+            else 52
+            if self.schemaVersion >= 8
+            else 48
+            if self.schemaVersion >= 7
+            else 44
+            if self.schemaVersion >= 6
+            else 40
+            if self.schemaVersion >= 5
+            else 32
+        )
         pending = [(layout.grid.root, 1, True)]
         groups: list[tuple[WorkspaceGroup, bool, bool]] = []
         nodes = 0
         while pending:
             node, depth, parent_visible = pending.pop()
             nodes += 1
-            if depth > 12 or nodes > (
-                56
-                if self.schemaVersion >= 9
-                else 52
-                if self.schemaVersion >= 8
-                else 48
-                if self.schemaVersion >= 7
-                else 44
-                if self.schemaVersion >= 6
-                else 40
-                if self.schemaVersion >= 5
-                else 32
-            ):
+            if depth > 12 or nodes > max_nodes:
                 raise ValueError("workspace grid exceeds node/depth limits")
             visible = parent_visible and node.visible is not False
             if isinstance(node, WorkspaceBranch):
@@ -277,36 +429,26 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             (floating.data, False, True) for floating in layout.floatingGroups
         )
         ids = [group.id for group, _, _ in groups]
+        max_total_groups = (
+            22
+            if self.schemaVersion >= 10
+            else 14
+            if self.schemaVersion >= 9
+            else 13
+            if self.schemaVersion >= 8
+            else 12
+            if self.schemaVersion >= 7
+            else 11
+            if self.schemaVersion >= 6
+            else 10
+            if self.schemaVersion >= 5
+            else 8
+        )
+        max_non_parking_groups = max_total_groups - 1
         if (
             len(ids) != len(set(ids))
-            or len(ids)
-            > (
-                14
-                if self.schemaVersion >= 9
-                else 13
-                if self.schemaVersion >= 8
-                else 12
-                if self.schemaVersion >= 7
-                else 11
-                if self.schemaVersion >= 6
-                else 10
-                if self.schemaVersion >= 5
-                else 8
-            )
-            or sum(id != "parking" for id in ids)
-            > (
-                13
-                if self.schemaVersion >= 9
-                else 12
-                if self.schemaVersion >= 8
-                else 11
-                if self.schemaVersion >= 7
-                else 10
-                if self.schemaVersion >= 6
-                else 9
-                if self.schemaVersion >= 5
-                else 7
-            )
+            or len(ids) > max_total_groups
+            or sum(id != "parking" for id in ids) > max_non_parking_groups
         ):
             raise ValueError("workspace group IDs must be unique and within limits")
         if layout.activeGroup is not None and (
@@ -315,7 +457,7 @@ class WorkspaceContextEnvelope(WorkspaceModel):
         ):
             raise ValueError("activeGroup must reference a visible user group")
         views = [panel for group, _, _ in groups for panel in group.views]
-        if len(views) != len(set(views)) or set(views) != expected:
+        if len(views) != len(set(views)) or set(views) != allowed_panels:
             raise ValueError("every panel must occur in exactly one group")
         for group, docked, visible in groups:
             if "camera-view" in group.views:
@@ -326,6 +468,10 @@ class WorkspaceContextEnvelope(WorkspaceModel):
             if group.id == "parking":
                 if not docked or visible or group.hideHeader is not True:
                     raise ValueError("parking must be docked, invisible and headerless")
+                if any(is_detached_plugin_panel_id(v) for v in group.views):
+                    raise ValueError(
+                        "detached plugin panels cannot be placed in parking"
+                    )
             elif not visible and self.schemaVersion < 4:
                 raise ValueError("hidden panels must use parking")
             if "canvas" in group.views:
@@ -347,13 +493,7 @@ class WorkspaceContextEnvelope(WorkspaceModel):
 
 
 class NamedWorkspacePreset(WorkspaceContextEnvelope):
-    """A layout the user explicitly saved, alongside the live per-context snapshot.
-
-    Saving is a personal shortcut: the entry records the context it was captured
-    in so the client only offers it for the matching work type. The snapshot
-    itself reuses the live envelope grammar, so a preset can never describe a
-    layout the workspace could not restore.
-    """
+    """A layout the user explicitly saved, alongside the live per-context snapshot."""
 
     name: str = Field(min_length=1, max_length=MAX_PRESET_NAME_LENGTH)
     context: WorkspaceContext
@@ -369,7 +509,11 @@ class NamedWorkspacePreset(WorkspaceContextEnvelope):
 def _require_three_d_parking(
     context: WorkspaceContext, envelope: WorkspaceContextEnvelope
 ) -> None:
-    if context.endswith(":3d") or envelope.schemaVersion < 5:
+    if context.endswith(":3d"):
+        if any(is_detached_plugin_panel_id(p) for p in envelope.snapshot.layout.panels):
+            raise ValueError("detached plugin panels are not supported in 3D contexts")
+        return
+    if envelope.schemaVersion < 5:
         return
     pending = [envelope.snapshot.layout.grid.root]
     while pending:

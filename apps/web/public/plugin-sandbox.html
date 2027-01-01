@@ -1,0 +1,1322 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-density="workbench">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-Am48U3KFjYihMhn7d4oX5vz1ZpkdnTXk+x2BXN8qMF4=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-OJXNRfrzs2RDBIz1QEGDe9hRWW6u+YUXGoCPw/Qoqyo='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>YOAO Plugin Sandbox</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --sb-bg: #ffffff;
+        --sb-surface: #f2f3f6;
+        --sb-control-bg: #ffffff;
+        --sb-hover: #e9ebf0;
+        --sb-border: #eaecf0;
+        --sb-border-strong: #d3d7de;
+        --sb-control-border: #7e8390;
+        --sb-fg: #14161b;
+        --sb-body: #474b56;
+        --sb-muted: #60636e;
+        --sb-accent: #14161b;
+        --sb-accent-hover: #282c35;
+        --sb-accent-fg: #ffffff;
+        --sb-pos-bg: #eaf5ec;
+        --sb-pos-fg: #1f6b30;
+        --sb-neg-bg: #fef0f2;
+        --sb-neg-fg: #be123c;
+        --sb-caution-bg: #fef7e6;
+        --sb-caution-fg: #92400e;
+        --sb-info-bg: #f3f0ff;
+        --sb-info-fg: #6d28d9;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --sb-bg: #0f1011;
+        --sb-surface: #161718;
+        --sb-control-bg: #161718;
+        --sb-hover: #23252a;
+        --sb-border: #23252a;
+        --sb-border-strong: #383b3f;
+        --sb-control-border: #73767c;
+        --sb-fg: #ededed;
+        --sb-body: #d0d6e0;
+        --sb-muted: #8a8f98;
+        --sb-accent: #ededed;
+        --sb-accent-hover: #dedfe2;
+        --sb-accent-fg: #08090a;
+        --sb-pos-bg: #132a1a;
+        --sb-pos-fg: #6ee790;
+        --sb-neg-bg: #2e1218;
+        --sb-neg-fg: #fda4af;
+        --sb-caution-bg: #2b1f0d;
+        --sb-caution-fg: #fcd34d;
+        --sb-info-bg: #1f1733;
+        --sb-info-fg: #c4b5fd;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        overscroll-behavior: contain;
+        scroll-padding-block: 12px;
+        scrollbar-width: thin;
+        scrollbar-color: var(--sb-border-strong) transparent;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--sb-bg);
+        color: var(--sb-fg);
+        font-family:
+          "Geist",
+          "PingFang SC",
+          "Noto Sans CJK SC",
+          "Microsoft YaHei",
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        font-size: 0.8125rem;
+        line-height: 1.385;
+        overflow-wrap: anywhere;
+        font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
+      }
+      body {
+        font-size: inherit;
+      }
+      #root {
+        padding: 12px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--sb-fg);
+        outline-offset: 2px;
+      }
+      .sb-stack > * {
+        min-inline-size: 0;
+        max-inline-size: 100%;
+      }
+      .sb-stack-h > .sb-field {
+        flex: 1 1 9.5em;
+      }
+      .sb-stack-h:has(> .sb-field) {
+        align-items: flex-end;
+      }
+      strong {
+        font-weight: 600;
+      }
+      .sb-stack {
+        display: flex;
+      }
+      .sb-stack-v {
+        flex-direction: column;
+      }
+      .sb-stack-h {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .sb-gap-none {
+        gap: 0;
+      }
+      .sb-gap-xs {
+        gap: 4px;
+      }
+      .sb-gap-sm {
+        gap: 8px;
+      }
+      .sb-gap-md {
+        gap: 12px;
+      }
+      .sb-text {
+        margin: 0;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .sb-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      .sb-muted {
+        color: var(--sb-muted);
+      }
+      .sb-tone-info {
+        color: var(--sb-info-fg);
+      }
+      .sb-tone-positive {
+        color: var(--sb-pos-fg);
+      }
+      .sb-tone-caution {
+        color: var(--sb-caution-fg);
+      }
+      .sb-tone-danger {
+        color: var(--sb-neg-fg);
+      }
+      .sb-badge {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 20px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        font-size: 0.923em;
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+        background: var(--sb-surface);
+        color: var(--sb-body);
+        border: 1px solid var(--sb-border);
+      }
+      .sb-badge.sb-tone-info {
+        background: var(--sb-info-bg);
+        color: var(--sb-info-fg);
+        border-color: transparent;
+      }
+      .sb-badge.sb-tone-positive {
+        background: var(--sb-pos-bg);
+        color: var(--sb-pos-fg);
+        border-color: transparent;
+      }
+      .sb-badge.sb-tone-caution {
+        background: var(--sb-caution-bg);
+        color: var(--sb-caution-fg);
+        border-color: transparent;
+      }
+      .sb-badge.sb-tone-danger {
+        background: var(--sb-neg-bg);
+        color: var(--sb-neg-fg);
+        border-color: transparent;
+      }
+      .sb-field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .sb-label {
+        font-size: 0.923em;
+        line-height: 1.333;
+        font-weight: 500;
+        color: var(--sb-muted);
+      }
+      .sb-input,
+      .sb-select {
+        min-inline-size: 0;
+        inline-size: 100%;
+        min-block-size: 28px;
+        padding-inline: 8px;
+        border-radius: 6px;
+        border: 1px solid var(--sb-control-border);
+        background: var(--sb-control-bg);
+        color: var(--sb-fg);
+        font: inherit;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          border-color 150ms ease,
+          background-color 150ms ease;
+      }
+      .sb-select option {
+        background: var(--sb-bg);
+        color: var(--sb-fg);
+      }
+      .sb-input[type="range"] {
+        appearance: none;
+        -webkit-appearance: none;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      .sb-input[type="range"]::-webkit-slider-runnable-track {
+        height: 4px;
+        border-radius: 9999px;
+        background: var(--sb-border-strong);
+      }
+      .sb-input[type="range"]::-moz-range-track {
+        height: 4px;
+        border-radius: 9999px;
+        background: var(--sb-border-strong);
+      }
+      .sb-input[type="range"]::-webkit-slider-thumb {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--sb-fg);
+        border: 2px solid var(--sb-bg);
+        box-shadow: 0 0 0 1px var(--sb-control-border);
+        margin-top: -5px;
+        transition: transform 120ms ease;
+      }
+      .sb-input[type="range"]::-moz-range-thumb {
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--sb-fg);
+        border: 2px solid var(--sb-bg);
+        box-shadow: 0 0 0 1px var(--sb-control-border);
+        transition: transform 120ms ease;
+      }
+      .sb-input:disabled,
+      .sb-select:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .sb-checkbox {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .sb-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        min-block-size: 28px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--sb-border-strong);
+        background: var(--sb-surface);
+        color: var(--sb-fg);
+        font: inherit;
+        font-weight: 500;
+        line-height: 1;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease,
+          color 150ms ease,
+          transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+      .sb-btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+      .sb-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      .sb-btn-primary {
+        background: var(--sb-accent);
+        color: var(--sb-accent-fg);
+        border-color: var(--sb-accent);
+      }
+      .sb-btn-ghost {
+        background: transparent;
+        border-color: transparent;
+        color: var(--sb-muted);
+        padding-inline: 6px;
+      }
+      .sb-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .sb-list-item {
+        width: 100%;
+        text-align: left;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--sb-border);
+        background: var(--sb-bg);
+        color: var(--sb-fg);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease;
+      }
+      .sb-list-item[data-selected="true"] {
+        border-color: var(--sb-accent);
+        background: var(--sb-surface);
+      }
+      .sb-table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--sb-border);
+        border-radius: 6px;
+      }
+      .sb-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      .sb-table th,
+      .sb-table td {
+        padding: 5px 8px;
+        border-bottom: 1px solid var(--sb-border);
+        text-align: left;
+      }
+      .sb-table tr[data-selected="true"] {
+        background: var(--sb-surface);
+      }
+      .sb-table tr[data-clickable="true"] {
+        cursor: pointer;
+      }
+      .sb-cell-btn {
+        background: transparent;
+        border: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        padding: 0;
+        text-decoration: underline;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .sb-diff {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px;
+        align-items: baseline;
+        line-height: 22px;
+      }
+      .sb-diff-seg {
+        padding: 1px 3px;
+        border-radius: 3px;
+      }
+      .sb-diff-btn {
+        border: 1px solid var(--sb-border);
+        background: var(--sb-surface);
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .sb-diff-insert {
+        background: var(--sb-pos-bg);
+        color: var(--sb-pos-fg);
+      }
+      .sb-diff-delete {
+        background: var(--sb-neg-bg);
+        color: var(--sb-neg-fg);
+        text-decoration: line-through;
+      }
+      .sb-diff-replace {
+        background: var(--sb-caution-bg);
+        color: var(--sb-caution-fg);
+      }
+      .sb-diff-accepted {
+        outline: 1px solid var(--sb-accent);
+      }
+      .sb-divider {
+        border: 0;
+        border-top: 1px solid var(--sb-border);
+        margin: 4px 0;
+      }
+      .sb-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 24px 12px;
+        text-align: center;
+        color: var(--sb-muted);
+      }
+      .sb-empty > :first-child {
+        font-weight: 600;
+        color: var(--sb-fg);
+      }
+      .sb-alert {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--sb-border);
+        font-size: 0.923em;
+        line-height: 1.45;
+      }
+      .sb-alert.sb-tone-info {
+        background: var(--sb-info-bg);
+        color: var(--sb-info-fg);
+        border-color: transparent;
+      }
+      .sb-alert.sb-tone-positive {
+        background: var(--sb-pos-bg);
+        color: var(--sb-pos-fg);
+        border-color: transparent;
+      }
+      .sb-alert.sb-tone-caution {
+        background: var(--sb-caution-bg);
+        color: var(--sb-caution-fg);
+        border-color: transparent;
+      }
+      .sb-alert.sb-tone-danger {
+        background: var(--sb-neg-bg);
+        color: var(--sb-neg-fg);
+        border-color: transparent;
+      }
+      @media (hover: hover) {
+        .sb-btn:hover:not(:disabled) {
+          background: var(--sb-hover);
+          border-color: var(--sb-fg);
+        }
+        .sb-btn-primary:hover:not(:disabled) {
+          background: var(--sb-accent-hover);
+          border-color: var(--sb-accent-hover);
+        }
+        .sb-btn-ghost:hover:not(:disabled) {
+          background: var(--sb-hover);
+          border-color: transparent;
+          color: var(--sb-fg);
+        }
+        .sb-input:not([type="range"]):hover:not(:disabled),
+        .sb-select:hover:not(:disabled) {
+          border-color: var(--sb-fg);
+        }
+        .sb-input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
+          transform: scale(1.1);
+        }
+        .sb-input[type="range"]:hover:not(:disabled)::-moz-range-thumb {
+          transform: scale(1.1);
+        }
+        .sb-list-item:hover:not([data-selected="true"]) {
+          background: var(--sb-surface);
+          border-color: var(--sb-border-strong);
+        }
+        .sb-table tr[data-clickable="true"]:hover:not([data-selected="true"]) {
+          background: var(--sb-surface);
+        }
+        .sb-diff-btn:hover {
+          border-color: var(--sb-fg);
+        }
+        .sb-cell-btn:hover {
+          color: var(--sb-fg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .sb-input,
+        .sb-select,
+        .sb-input[type="range"]::-webkit-slider-thumb,
+        .sb-input[type="range"]::-moz-range-thumb,
+        .sb-btn,
+        .sb-list-item {
+          transition: none;
+        }
+        .sb-btn:active:not(:disabled),
+        .sb-input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb,
+        .sb-input[type="range"]:hover:not(:disabled)::-moz-range-thumb {
+          transform: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" role="region" aria-label="插件沙箱内容"></div>
+    <script>
+      (() => {
+        "use strict";
+        const MAX_SCRIPT_BYTES = 131072;
+        const MAX_TREE_BYTES = 262144;
+        const MAX_DEPTH = 8;
+        const MAX_NODES = 500;
+        const MAX_MSG_PER_SEC = 60;
+        const HANDSHAKE_TIMEOUT_MS = 2500;
+        const RESPONSE_TIMEOUT_MS = 2500;
+        const IDLE_PING_MS = 5000;
+        const EVENT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,127}$/;
+        const ACTION_REF_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/;
+        const rootEl = document.getElementById("root");
+
+        let hostPort = null;
+        let sessionId = null;
+        let sessionEpoch = 0;
+        let handshakeNonce = null;
+        let worker = null;
+        let workerBlobUrl = null;
+        let timer = null;
+        let initializing = false;
+        let ready = false;
+        let hasContext = false;
+        let requestIds = false;
+        let sent = 0;
+        let received = 0;
+        let pingId = null;
+        let pendingRender = null;
+        let hostActions = [];
+        let heatmapDisplay = undefined;
+        let composingInput = null;
+        const inputValues = new WeakMap();
+        let disposed = false;
+        let msgWindowStart = 0;
+        let msgWindowCount = 0;
+
+        function toHex(buf) {
+          return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+        }
+
+        function postToHost(type, payload) {
+          if (!hostPort || disposed) return;
+          hostPort.postMessage({ type, sessionId, epoch: sessionEpoch, handshakeNonce, payload });
+        }
+
+        function cleanup(reason) {
+          clearTimeout(timer);
+          timer = null;
+          pendingRender = null;
+          hostActions = [];
+          heatmapDisplay = undefined;
+          composingInput = null;
+          if (worker) {
+            try {
+              worker.terminate();
+            } catch {}
+            worker = null;
+          }
+          if (workerBlobUrl) {
+            try {
+              URL.revokeObjectURL(workerBlobUrl);
+            } catch {}
+            workerBlobUrl = null;
+          }
+          if (reason && hostPort && !disposed) {
+            postToHost("sandbox:error", { message: reason });
+          }
+          disposed = true;
+          ready = false;
+          if (hostPort) {
+            try {
+              hostPort.close();
+            } catch {}
+            hostPort = null;
+          }
+          if (rootEl) rootEl.textContent = "";
+        }
+
+        function armWatchdog() {
+          clearTimeout(timer);
+          if (received < sent) {
+            timer = setTimeout(() => cleanup("worker_response_timeout"), RESPONSE_TIMEOUT_MS);
+          } else if (requestIds) {
+            timer = setTimeout(() => dispatch("host:ping"), IDLE_PING_MS);
+          }
+        }
+
+        function dispatch(type, payload) {
+          if (!worker || !ready || disposed) return;
+          if (sent - received >= MAX_MSG_PER_SEC) {
+            cleanup("worker_queue_full");
+            return;
+          }
+          const requestId = ++sent;
+          if (type === "host:ping") pingId = requestId;
+          if (requestId === received + 1) armWatchdog();
+          if (type === "host:ui_event" && hostActions.length) {
+            postToHost("sandbox:rendered", { host_actions: [] });
+          }
+          worker.postMessage({ type, requestId, payload });
+        }
+
+        function emitUiEvent(eventId, extra) {
+          if (typeof eventId !== "string" || !EVENT_ID_RE.test(eventId)) return;
+          dispatch("host:ui_event", { event_id: eventId, ...extra });
+        }
+
+        function commitRender() {
+          if (disposed || composingInput || received !== sent) return;
+          if (pendingRender) {
+            const current = rootEl.firstElementChild;
+            const active = document.activeElement;
+            const rendered = renderNode(pendingRender.root, 1, { count: 0 }, current);
+            if (rendered !== current) rootEl.replaceChildren(rendered);
+            if (active?.dataset.eventId && !active.isConnected) {
+              const next = Array.from(rootEl.querySelectorAll("[data-event-id]")).find(
+                (control) =>
+                  control.dataset.eventId === active.dataset.eventId &&
+                  control.tagName === active.tagName &&
+                  control.type === active.type,
+              );
+              if (next && !next.disabled) {
+                next.focus();
+                if (active.selectionStart != null) {
+                  next.setSelectionRange(
+                    active.selectionStart,
+                    active.selectionEnd,
+                    active.selectionDirection,
+                  );
+                }
+              }
+            }
+            hostActions = sanitizeHostActions(pendingRender.host_actions);
+            heatmapDisplay =
+              "heatmap_display" in pendingRender
+                ? sanitizeHeatmapDisplay(pendingRender.heatmap_display)
+                : undefined;
+            pendingRender = null;
+          }
+          const out = { host_actions: hostActions };
+          if (heatmapDisplay !== undefined) out.heatmap_display = heatmapDisplay;
+          postToHost("sandbox:rendered", out);
+        }
+
+        function renderNode(node, depth, counter, current) {
+          if (depth > MAX_DEPTH) throw new Error("tree_depth_exceeded");
+          counter.count += 1;
+          if (counter.count > MAX_NODES) throw new Error("tree_node_limit_exceeded");
+          if (!node || typeof node !== "object" || Array.isArray(node))
+            throw new Error("invalid_node");
+          const t = node.type;
+          if (t === "stack") {
+            const el = current?.classList.contains("sb-stack")
+              ? current
+              : document.createElement("div");
+            const dir = node.direction === "horizontal" ? "sb-stack-h" : "sb-stack-v";
+            const gap = ["none", "xs", "sm", "md"].includes(node.gap) ? node.gap : "sm";
+            el.className = "sb-stack " + dir + " sb-gap-" + gap;
+            const children = Array.isArray(node.children) ? node.children : [];
+            for (let i = 0; i < children.length; i += 1) {
+              const old = el.children[i];
+              const child = renderNode(children[i], depth + 1, counter, old);
+              if (!old) el.appendChild(child);
+              else if (old !== child) old.replaceWith(child);
+            }
+            while (el.childElementCount > children.length) el.lastElementChild.remove();
+            return el;
+          }
+          if (t === "text") {
+            const p = document.createElement("p");
+            const classes = ["sb-text"];
+            if (node.mono === true) classes.push("sb-mono");
+            if (node.muted === true) classes.push("sb-muted");
+            if (["info", "positive", "caution", "danger"].includes(node.tone))
+              classes.push("sb-tone-" + node.tone);
+            p.className = classes.join(" ");
+            p.textContent = typeof node.text === "string" ? node.text.slice(0, 1024) : "";
+            return p;
+          }
+          if (t === "badge") {
+            const span = document.createElement("span");
+            const classes = ["sb-badge"];
+            if (["info", "positive", "caution", "danger"].includes(node.tone))
+              classes.push("sb-tone-" + node.tone);
+            span.className = classes.join(" ");
+            span.textContent = typeof node.label === "string" ? node.label.slice(0, 64) : "";
+            return span;
+          }
+          if (t === "diff_text") {
+            const wrap = document.createElement("div");
+            wrap.className = "sb-diff";
+            const segs = Array.isArray(node.segments) ? node.segments.slice(0, 256) : [];
+            for (let i = 0; i < segs.length; i += 1) {
+              const seg = segs[i];
+              if (!seg || typeof seg !== "object") continue;
+              const interactive =
+                typeof seg.event_id === "string" && EVENT_ID_RE.test(seg.event_id);
+              const el = document.createElement(interactive ? "button" : "span");
+              if (interactive) {
+                el.type = "button";
+                el.addEventListener("click", () => emitUiEvent(seg.event_id, { kind: "click" }));
+              }
+              const cls = ["sb-diff-seg"];
+              if (interactive) cls.push("sb-diff-btn");
+              if (seg.kind === "insert") cls.push("sb-diff-insert");
+              else if (seg.kind === "delete") cls.push("sb-diff-delete");
+              else if (seg.kind === "replace") cls.push("sb-diff-replace");
+              if (seg.accepted === true) cls.push("sb-diff-accepted");
+              el.className = cls.join(" ");
+              const display =
+                seg.kind === "replace" && typeof seg.replacement === "string"
+                  ? seg.accepted
+                    ? seg.replacement
+                    : seg.text + " → " + seg.replacement
+                  : String(seg.text ?? "");
+              el.textContent = display.slice(0, 512);
+              wrap.appendChild(el);
+            }
+            return wrap;
+          }
+          if (t === "input") {
+            if (typeof node.event_id !== "string" || !EVENT_ID_RE.test(node.event_id)) {
+              throw new Error("invalid_input_event");
+            }
+            const inputType = ["text", "search", "number", "range"].includes(node.input_type)
+              ? node.input_type
+              : "text";
+            const prior = current?.lastElementChild;
+            const reuse =
+              prior?.classList.contains("sb-input") &&
+              prior.dataset.eventId === node.event_id &&
+              prior.type === inputType;
+            const wrap = reuse ? current : document.createElement("label");
+            const inp = reuse ? prior : document.createElement("input");
+            if (!reuse) {
+              wrap.className = "sb-field";
+              inp.className = "sb-input";
+              inp.type = inputType;
+              if (inputType !== "range") inp.maxLength = 512;
+              inp.dataset.eventId = node.event_id;
+              const changed = () => {
+                if (composingInput === inp || inputValues.get(inp) === inp.value) return;
+                inputValues.set(inp, inp.value);
+                emitUiEvent(inp.dataset.eventId, { value: inp.value });
+              };
+              inp.addEventListener("compositionstart", () => {
+                composingInput = inp;
+              });
+              inp.addEventListener("compositionend", () => {
+                composingInput = null;
+                changed();
+                try {
+                  commitRender();
+                } catch {
+                  cleanup("render_failed");
+                }
+              });
+              inp.addEventListener("input", (event) => {
+                if (!event.isComposing) changed();
+              });
+              wrap.appendChild(inp);
+            }
+            if (typeof node.label === "string" && node.label) {
+              const label = inp.previousElementSibling ?? document.createElement("span");
+              label.className = "sb-label";
+              label.textContent = node.label.slice(0, 64);
+              if (!label.parentNode) wrap.prepend(label);
+            } else {
+              inp.previousElementSibling?.remove();
+            }
+            if (typeof node.min === "number" && Number.isFinite(node.min)) {
+              inp.min = String(node.min);
+            }
+            if (typeof node.max === "number" && Number.isFinite(node.max)) {
+              inp.max = String(node.max);
+            }
+            if (typeof node.step === "number" && Number.isFinite(node.step)) {
+              inp.step = String(node.step);
+            }
+            const value = typeof node.value === "string" ? node.value.slice(0, 512) : "";
+            if (inp.value !== value) inp.value = value;
+            inputValues.set(inp, inp.value);
+            inp.placeholder =
+              typeof node.placeholder === "string" ? node.placeholder.slice(0, 96) : "";
+            inp.disabled = node.disabled === true;
+            return wrap;
+          }
+          if (t === "select") {
+            const wrap = document.createElement("label");
+            wrap.className = "sb-field";
+            if (typeof node.label === "string" && node.label) {
+              const lbl = document.createElement("span");
+              lbl.className = "sb-label";
+              lbl.textContent = node.label.slice(0, 64);
+              wrap.appendChild(lbl);
+            }
+            const sel = document.createElement("select");
+            sel.className = "sb-select";
+            sel.disabled = node.disabled === true;
+            const opts = Array.isArray(node.options) ? node.options.slice(0, 128) : [];
+            for (let i = 0; i < opts.length; i += 1) {
+              const o = opts[i];
+              if (!o || typeof o !== "object") continue;
+              const opt = document.createElement("option");
+              opt.value = typeof o.value === "string" ? o.value.slice(0, 128) : "";
+              opt.textContent = typeof o.label === "string" ? o.label.slice(0, 80) : opt.value;
+              sel.appendChild(opt);
+            }
+            if (typeof node.value === "string") sel.value = node.value;
+            if (typeof node.event_id === "string" && EVENT_ID_RE.test(node.event_id)) {
+              sel.dataset.eventId = node.event_id;
+              sel.addEventListener("change", () =>
+                emitUiEvent(node.event_id, { value: sel.value }),
+              );
+            }
+            wrap.appendChild(sel);
+            return wrap;
+          }
+          if (t === "checkbox") {
+            const wrap = document.createElement("label");
+            wrap.className = "sb-checkbox";
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = node.checked === true;
+            cb.disabled = node.disabled === true;
+            if (typeof node.event_id === "string" && EVENT_ID_RE.test(node.event_id)) {
+              cb.dataset.eventId = node.event_id;
+              cb.addEventListener("change", () =>
+                emitUiEvent(node.event_id, { checked: cb.checked }),
+              );
+            }
+            const span = document.createElement("span");
+            span.textContent = typeof node.label === "string" ? node.label.slice(0, 80) : "";
+            wrap.appendChild(cb);
+            wrap.appendChild(span);
+            return wrap;
+          }
+          if (t === "button") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            const style =
+              node.style === "primary"
+                ? "sb-btn-primary"
+                : node.style === "ghost"
+                  ? "sb-btn-ghost"
+                  : "";
+            btn.className = ("sb-btn " + style).trim();
+            btn.disabled = node.disabled === true;
+            btn.textContent = typeof node.label === "string" ? node.label.slice(0, 64) : "";
+            if (typeof node.event_id === "string" && EVENT_ID_RE.test(node.event_id)) {
+              btn.dataset.eventId = node.event_id;
+              btn.addEventListener("click", () => emitUiEvent(node.event_id, { kind: "click" }));
+            }
+            return btn;
+          }
+          if (t === "list") {
+            const items = Array.isArray(node.items) ? node.items.slice(0, 200) : [];
+            if (items.length === 0) {
+              const empty = document.createElement("div");
+              empty.className = "sb-empty";
+              empty.textContent =
+                typeof node.empty_text === "string" ? node.empty_text.slice(0, 160) : "暂无数据";
+              return empty;
+            }
+            const ul = document.createElement("ul");
+            ul.className = "sb-list";
+            for (let i = 0; i < items.length; i += 1) {
+              const it = items[i];
+              if (!it || typeof it !== "object") continue;
+              const li = document.createElement("li");
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "sb-list-item";
+              btn.dataset.selected = it.selected === true ? "true" : "false";
+              if (typeof it.event_id === "string" && EVENT_ID_RE.test(it.event_id)) {
+                btn.addEventListener("click", () => emitUiEvent(it.event_id, { id: it.id }));
+              }
+              const left = document.createElement("div");
+              const title = document.createElement("div");
+              title.textContent = typeof it.title === "string" ? it.title.slice(0, 128) : "";
+              left.appendChild(title);
+              if (typeof it.subtitle === "string" && it.subtitle) {
+                const sub = document.createElement("div");
+                sub.className = "sb-muted";
+                sub.textContent = it.subtitle.slice(0, 160);
+                left.appendChild(sub);
+              }
+              btn.appendChild(left);
+              if (typeof it.badge === "string" && it.badge) {
+                const badge = document.createElement("span");
+                badge.className = "sb-badge";
+                badge.textContent = it.badge.slice(0, 48);
+                btn.appendChild(badge);
+              }
+              li.appendChild(btn);
+              ul.appendChild(li);
+            }
+            return ul;
+          }
+          if (t === "table") {
+            const cols = Array.isArray(node.columns) ? node.columns.slice(0, 12) : [];
+            const rows = Array.isArray(node.rows) ? node.rows.slice(0, 200) : [];
+            if (rows.length === 0) {
+              const empty = document.createElement("div");
+              empty.className = "sb-empty";
+              empty.textContent =
+                typeof node.empty_text === "string" ? node.empty_text.slice(0, 160) : "暂无数据";
+              return empty;
+            }
+            const wrap = document.createElement("div");
+            wrap.className = "sb-table-wrap";
+            const table = document.createElement("table");
+            table.className = "sb-table";
+            const thead = document.createElement("thead");
+            const htr = document.createElement("tr");
+            for (let i = 0; i < cols.length; i += 1) {
+              const th = document.createElement("th");
+              th.textContent = typeof cols[i].label === "string" ? cols[i].label.slice(0, 64) : "";
+              htr.appendChild(th);
+            }
+            thead.appendChild(htr);
+            table.appendChild(thead);
+            const tbody = document.createElement("tbody");
+            for (let r = 0; r < rows.length; r += 1) {
+              const row = rows[r];
+              if (!row || typeof row !== "object") continue;
+              const tr = document.createElement("tr");
+              tr.dataset.selected = row.selected === true ? "true" : "false";
+              if (typeof row.event_id === "string" && EVENT_ID_RE.test(row.event_id)) {
+                tr.dataset.clickable = "true";
+                tr.addEventListener("click", () => emitUiEvent(row.event_id, { id: row.id }));
+              }
+              const cells = row.cells && typeof row.cells === "object" ? row.cells : {};
+              const cellEvents =
+                row.cell_events && typeof row.cell_events === "object" ? row.cell_events : {};
+              for (let c = 0; c < cols.length; c += 1) {
+                const col = cols[c];
+                const td = document.createElement("td");
+                if (col.mono === true) td.className = "sb-mono";
+                const val = cells[col.key];
+                const text = val === null || val === undefined ? "-" : String(val).slice(0, 256);
+                const cev = cellEvents[col.key];
+                if (typeof cev === "string" && EVENT_ID_RE.test(cev)) {
+                  const btn = document.createElement("button");
+                  btn.type = "button";
+                  btn.className = "sb-cell-btn";
+                  btn.textContent = text;
+                  btn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    emitUiEvent(cev, { id: row.id, column: col.key });
+                  });
+                  td.appendChild(btn);
+                } else {
+                  td.textContent = text;
+                }
+                tr.appendChild(td);
+              }
+              tbody.appendChild(tr);
+            }
+            table.appendChild(tbody);
+            wrap.appendChild(table);
+            return wrap;
+          }
+          if (t === "divider") {
+            const hr = document.createElement("hr");
+            hr.className = "sb-divider";
+            return hr;
+          }
+          if (t === "empty") {
+            const div = document.createElement("div");
+            div.className = "sb-empty";
+            const h = document.createElement("div");
+            h.textContent = typeof node.title === "string" ? node.title.slice(0, 80) : "";
+            div.appendChild(h);
+            if (typeof node.description === "string" && node.description) {
+              const d = document.createElement("div");
+              d.textContent = node.description.slice(0, 240);
+              div.appendChild(d);
+            }
+            return div;
+          }
+          if (t === "alert") {
+            const div = document.createElement("div");
+            const tone = ["info", "positive", "caution", "danger"].includes(node.tone)
+              ? node.tone
+              : "info";
+            div.className = "sb-alert sb-tone-" + tone;
+            if (tone === "danger") div.setAttribute("role", "alert");
+            const strong = document.createElement("strong");
+            strong.textContent = typeof node.title === "string" ? node.title.slice(0, 80) : "";
+            div.appendChild(strong);
+            if (typeof node.message === "string" && node.message) {
+              const p = document.createElement("p");
+              p.className = "sb-text";
+              p.textContent = node.message.slice(0, 240);
+              div.appendChild(p);
+            }
+            return div;
+          }
+          throw new Error("unsupported_node_type");
+        }
+
+        const HEATMAP_COLORMAPS = new Set([
+          "inferno",
+          "viridis",
+          "turbo",
+          "magma",
+          "jet",
+          "grayscale",
+        ]);
+        const IDENT_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+
+        function sanitizeHeatmapDisplay(raw) {
+          if (raw === null) return null;
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+          if (typeof raw.result_ref !== "string" || !ACTION_REF_RE.test(raw.result_ref)) {
+            return undefined;
+          }
+          if (typeof raw.visible !== "boolean") return undefined;
+          const colormap = typeof raw.colormap === "string" ? raw.colormap : "inferno";
+          if (!HEATMAP_COLORMAPS.has(colormap)) return undefined;
+          const opacity = typeof raw.opacity === "number" ? raw.opacity : 0.55;
+          if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) return undefined;
+          return {
+            result_ref: raw.result_ref,
+            visible: raw.visible,
+            colormap,
+            opacity,
+          };
+        }
+
+        function sanitizeHostActions(rawActions) {
+          if (!Array.isArray(rawActions)) return [];
+          const out = [];
+          const seen = new Set();
+          for (let i = 0; i < Math.min(rawActions.length, 16); i += 1) {
+            const a = rawActions[i];
+            if (!a || typeof a !== "object") continue;
+            if (typeof a.id !== "string" || !a.id || a.id.length > 64 || seen.has(a.id)) continue;
+            if (typeof a.label !== "string" || !a.label.trim() || a.label.length > 64) continue;
+            const style = ["default", "primary", "ghost"].includes(a.style) ? a.style : "default";
+            const disabled = a.disabled === true;
+            if (a.kind === "analyze_image") {
+              if (typeof a.model_id !== "string" || !a.model_id.trim() || a.model_id.length > 128)
+                continue;
+              const target = {};
+              if (a.target && typeof a.target === "object" && !Array.isArray(a.target)) {
+                for (const [k, v] of Object.entries(a.target).slice(0, 8)) {
+                  if (IDENT_RE.test(k) && typeof v === "string" && v.trim() && v.length <= 128) {
+                    target[k] = v.trim();
+                  }
+                }
+              }
+              const params =
+                a.params && typeof a.params === "object" && !Array.isArray(a.params)
+                  ? a.params
+                  : {};
+              seen.add(a.id);
+              out.push({
+                id: a.id,
+                label: a.label.trim(),
+                kind: "analyze_image",
+                model_id: a.model_id.trim(),
+                target,
+                params,
+                style,
+                disabled,
+              });
+              continue;
+            }
+            if (typeof a.action_ref !== "string" || !ACTION_REF_RE.test(a.action_ref)) continue;
+            seen.add(a.id);
+            out.push({
+              id: a.id,
+              label: a.label.trim(),
+              action_ref: a.action_ref,
+              style,
+              disabled,
+            });
+          }
+          return out;
+        }
+
+        async function startWorker(initPayload) {
+          const scriptSource = initPayload && initPayload.scriptSource;
+          const expectedSha = initPayload && initPayload.scriptSha256;
+          if (
+            typeof scriptSource !== "string" ||
+            typeof expectedSha !== "string" ||
+            !/^[0-9a-f]{64}$/.test(expectedSha)
+          ) {
+            cleanup("invalid_script_init");
+            return;
+          }
+          const bytes = new TextEncoder().encode(scriptSource);
+          if (bytes.byteLength < 1 || bytes.byteLength > MAX_SCRIPT_BYTES) {
+            cleanup("script_size_exceeded");
+            return;
+          }
+          const digest = toHex(await crypto.subtle.digest("SHA-256", bytes));
+          if (disposed) return;
+          if (digest !== expectedSha) {
+            cleanup("script_sha256_mismatch");
+            return;
+          }
+          const blob = new Blob([bytes], { type: "application/javascript" });
+          workerBlobUrl = URL.createObjectURL(blob);
+          worker = new Worker(workerBlobUrl);
+
+          timer = setTimeout(() => {
+            if (!ready) cleanup("worker_handshake_timeout");
+          }, HANDSHAKE_TIMEOUT_MS);
+
+          worker.onerror = () => {
+            cleanup("worker_runtime_error");
+          };
+          worker.onmessageerror = () => {
+            cleanup("worker_message_error");
+          };
+          worker.onmessage = (ev) => {
+            if (disposed) return;
+            const now = Date.now();
+            if (now - msgWindowStart >= 1000) {
+              msgWindowStart = now;
+              msgWindowCount = 0;
+            }
+            msgWindowCount += 1;
+            if (msgWindowCount > MAX_MSG_PER_SEC) {
+              cleanup("worker_message_flood");
+              return;
+            }
+            const msg = ev.data;
+            if (!msg || typeof msg !== "object") {
+              cleanup("worker_malformed_message");
+              return;
+            }
+            if (msg.type === "worker:ready") {
+              if (
+                ready ||
+                (msg.payload?.bridge_version != null &&
+                  msg.payload.bridge_version !== "1.0" &&
+                  msg.payload.bridge_version !== "1.1")
+              ) {
+                cleanup("invalid_worker_handshake");
+                return;
+              }
+              ready = true;
+              requestIds = msg.payload?.request_ids === true;
+              clearTimeout(timer);
+              timer = setTimeout(() => cleanup("worker_response_timeout"), RESPONSE_TIMEOUT_MS);
+              if (workerBlobUrl) {
+                try {
+                  URL.revokeObjectURL(workerBlobUrl);
+                } catch {}
+                workerBlobUrl = null;
+              }
+              postToHost("sandbox:ready", { bridge_version: "1.1" });
+              return;
+            }
+            if (msg.type === "worker:error") {
+              cleanup(
+                typeof msg.payload?.message === "string"
+                  ? msg.payload.message.slice(0, 200)
+                  : "worker_error",
+              );
+              return;
+            }
+            if (!ready || !hasContext) {
+              cleanup("render_before_context");
+              return;
+            }
+            if (
+              msg.type !== "worker:render" &&
+              !(requestIds && (msg.type === "worker:ack" || msg.type === "worker:pong"))
+            ) {
+              cleanup("worker_unknown_message_type");
+              return;
+            }
+            const unsolicited = !requestIds && msg.requestId === undefined && received === sent;
+            if (!unsolicited) {
+              if (
+                received >= sent ||
+                ((requestIds || msg.requestId !== undefined) && msg.requestId !== received + 1) ||
+                (pingId === received + 1) !== (msg.type === "worker:pong")
+              ) {
+                cleanup("invalid_worker_response");
+                return;
+              }
+              received += 1;
+              armWatchdog();
+            }
+            if (msg.type === "worker:pong") return;
+            try {
+              if (msg.type === "worker:render") {
+                const payload = msg.payload;
+                if (
+                  !payload ||
+                  typeof payload !== "object" ||
+                  payload.protocol !== "yoao-sandbox-ui/v1"
+                ) {
+                  throw new Error("invalid_sandbox_protocol");
+                }
+                const serialized = JSON.stringify(payload);
+                if (new TextEncoder().encode(serialized).byteLength > MAX_TREE_BYTES) {
+                  throw new Error("tree_bytes_exceeded");
+                }
+                pendingRender = payload;
+              }
+              commitRender();
+            } catch (err) {
+              cleanup(err instanceof Error ? err.message : "render_failed");
+            }
+          };
+
+          worker.postMessage({
+            type: "host:init",
+            payload: {
+              panel_id: initPayload.panelId,
+              bridge_version: initPayload.bridgeVersion || "1.0",
+              capabilities: Array.isArray(initPayload.capabilities) ? initPayload.capabilities : [],
+              theme: initPayload.theme === "dark" ? "dark" : "light",
+              density: initPayload.density === "default" ? "default" : "workbench",
+            },
+          });
+        }
+
+        function onHostPortMessage(ev) {
+          if (disposed) return;
+          const msg = ev.data;
+          if (!msg || typeof msg !== "object") return;
+          if (
+            msg.sessionId !== sessionId ||
+            msg.epoch !== sessionEpoch ||
+            msg.handshakeNonce !== handshakeNonce
+          )
+            return;
+
+          if (msg.type === "host:theme") {
+            document.documentElement.dataset.theme =
+              msg.payload?.theme === "dark" ? "dark" : "light";
+            document.documentElement.dataset.density =
+              msg.payload?.density === "default" ? "default" : "workbench";
+            return;
+          }
+          if (msg.type === "host:init") {
+            if (initializing) return;
+            initializing = true;
+            document.documentElement.dataset.theme =
+              msg.payload?.theme === "dark" ? "dark" : "light";
+            document.documentElement.dataset.density =
+              msg.payload?.density === "default" ? "default" : "workbench";
+            void startWorker(msg.payload).catch(() => cleanup("worker_initialization_failed"));
+            return;
+          }
+          if (msg.type === "host:context") {
+            if (!ready) return;
+            hasContext = true;
+            dispatch("host:context", msg.payload);
+            return;
+          }
+          if (msg.type === "host:dispose") {
+            if (worker) {
+              try {
+                worker.postMessage({ type: "host:dispose" });
+              } catch {}
+            }
+            cleanup(null);
+          }
+        }
+
+        window.addEventListener("pagehide", () => cleanup(null));
+        window.addEventListener("message", (ev) => {
+          if (hostPort || disposed) return;
+          if (ev.source !== window.parent) return;
+          const msg = ev.data;
+          if (
+            !msg ||
+            typeof msg !== "object" ||
+            msg.type !== "host:connect" ||
+            typeof msg.sessionId !== "string" ||
+            typeof msg.handshakeNonce !== "string" ||
+            typeof msg.epoch !== "number" ||
+            !ev.ports ||
+            ev.ports.length !== 1
+          ) {
+            return;
+          }
+          sessionId = msg.sessionId;
+          sessionEpoch = msg.epoch;
+          handshakeNonce = msg.handshakeNonce;
+          hostPort = ev.ports[0];
+          hostPort.onmessage = onHostPortMessage;
+          hostPort.start();
+          postToHost("sandbox:connected", { bridge_version: "1.1" });
+        });
+      })();
+    </script>
+  </body>
+</html>

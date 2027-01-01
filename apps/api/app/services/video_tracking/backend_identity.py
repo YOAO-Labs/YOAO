@@ -15,6 +15,7 @@ from app.modules.labeling.preannotation_results.video_execution_plan import (
     BackendCompatibilityIdentity,
 )
 
+from yoao_inference.pool_capability import tracker_execution_schema
 from yoao_inference.tracker import (
     TrackerFrameResult,
     bbox_from_geometry as _bbox_from_geometry,
@@ -180,11 +181,10 @@ def _capability_digest(
                 for key in (
                     "default_thresholds",
                     "default_variants",
-                    "supported_variants",
                     "variant_combinations",
-                    "params",
                 )
             }
+            payload["defaults"].update(tracker_execution_schema(model))
         encoded = json.dumps(
             to_record(payload),
             ensure_ascii=False,

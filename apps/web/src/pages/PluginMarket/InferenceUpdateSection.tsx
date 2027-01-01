@@ -21,6 +21,11 @@ import {
   resolveEffectiveCutoverStrategy,
 } from "./pluginUpdateHelpers";
 import { pinnedGitSource } from "./useUvSource";
+import {
+  ManagedPanelAttachment,
+  panelForTarget,
+  type PanelAttachment,
+} from "./ManagedPanelAttachment";
 
 const POLICY_OPTIONS: Array<{ value: PluginUpdatePolicy; label: string }> = [
   { value: "notify_only", label: "仅通知" },
@@ -398,6 +403,7 @@ function InstallationUpdates({
   const applying = action === "apply";
 
   const [confirmInterruption, setConfirmInterruption] = useState(false);
+  const [selectedPanel, setSelectedPanel] = useState<PanelAttachment | null>(null);
   const [reconfirmed, setReconfirmed] = useState<PluginInstallationUpdateStatusOut | null>(null);
   const [approvedIncompatible, setApprovedIncompatible] =
     useState<PluginInstallationUpdateStatusOut | null>(null);
@@ -412,6 +418,9 @@ function InstallationUpdates({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const status = view.kind === "current" ? view.status : null;
+  const attachment = status
+    ? panelForTarget(selectedPanel, status.execution_mode, status.plugin_id)
+    : null;
   const confirmReconfirm = status !== null && status === reconfirmed;
   const allowIncompatible = status !== null && status === approvedIncompatible;
   const displayedTrackedRef = trackedRefDirty ? trackedRefDraft : (status?.tracked_image_ref ?? "");
@@ -589,12 +598,14 @@ function InstallationUpdates({
 
   const handleApplyUpdate = async () => {
     if (!status || !hasCheckedSource(status) || (sourceApprovalRequired && !sourceApproved)) return;
+    if (attachment && attachment.state !== "ready") return;
     setAction("apply");
     setApprovedSource(null);
     setErrorMsg(null);
     setNotice(null);
     try {
       const payload: PluginUpdateApplyIn = {
+        ...(attachment ? { panel_bundle: attachment.bundle } : {}),
         ...(status.last_checked_at ? { checked_at: status.last_checked_at } : {}),
         ...(sourceApproved ? { approved_source_snapshot: sourceApproved } : {}),
         cutover_strategy: effectiveStrategy,
@@ -606,6 +617,7 @@ function InstallationUpdates({
       };
 
       const job = await adminPluginDeploymentsApi.applyUpdate(installationId, payload);
+      setSelectedPanel(null);
       onStatusChanged?.();
       if (job.status !== "queued" && job.status !== "running") {
         setView({ kind: "loading" });
@@ -1050,6 +1062,13 @@ function InstallationUpdates({
             </label>
           )}
 
+          {status.can_platform_update && status.update_available && (
+            <ManagedPanelAttachment
+              value={attachment}
+              onChange={setSelectedPanel}
+              disabled={!writable}
+            />
+          )}
           {status.execution_mode !== "direct" && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -1061,6 +1080,7 @@ function InstallationUpdates({
                   !status.update_available ||
                   !status.can_platform_update ||
                   !hasCheckedSource(status) ||
+                  (attachment !== null && attachment.state !== "ready") ||
                   (sourceApprovalRequired && !sourceApproved) ||
                   (needsInterruptionConfirm && !confirmInterruption) ||
                   (status.requires_reconfirmation && !confirmReconfirm) ||

@@ -6,7 +6,9 @@ import json
 import math
 import re
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -26,9 +28,11 @@ from pydantic import (
 from .backend_endpoint import (
     BackendEndpointAuthority,
     BackendEndpointBinding,
+    BackendEndpointPurpose,
     BackendEndpointSubject,
 )
 from yoao.contracts.plugin.ui import (
+    PLUGIN_UI_IMAGE_ANALYSIS_MAX_TIMEOUT_MS,
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
     PLUGIN_UI_MAX_TIMEOUT_MS,
     validate_plugin_ui_identifier,
@@ -53,8 +57,33 @@ BackendControlOperation = Literal[
     "managed_evaluation_seal",
     "versions",
     "plugin_ui_rpc",
+    "plugin_image_analysis",
 ]
 BackendRequestOnlyOperation = Literal["manual_probe", "environment_observation"]
+
+BACKEND_CONTROL_ENDPOINTS: Mapping[
+    BackendControlOperation,
+    tuple[BackendEndpointPurpose, Literal["scope", "control"] | None],
+] = MappingProxyType(
+    {
+        "setup": ("setup", None),
+        "health_meta": ("health_observation", None),
+        "unload": ("lifecycle", "control"),
+        "terminal_drain": ("lifecycle", "control"),
+        "reload": ("lifecycle", "control"),
+        "warmup": ("execution", "scope"),
+        "catalog_fallback": ("catalog_fallback", None),
+        "stats": ("stats", None),
+        "install_trained_model": ("execution", "scope"),
+        "trained_model_receipt": ("backend_read", None),
+        "managed_evaluation_profile": ("backend_read", None),
+        "managed_evaluation_receipt": ("backend_read", None),
+        "managed_evaluation_seal": ("execution", "scope"),
+        "versions": ("backend_read", None),
+        "plugin_ui_rpc": ("backend_read", None),
+        "plugin_image_analysis": ("execution", "scope"),
+    }
+)
 
 
 class _StrictModel(BaseModel):
@@ -177,37 +206,13 @@ class BackendControlRequest(_StrictModel):
 
     @model_validator(mode="after")
     def subject_matches(self) -> BackendControlRequest:
-        expected_purpose = {
-            "setup": "setup",
-            "health_meta": "health_observation",
-            "unload": "lifecycle",
-            "terminal_drain": "lifecycle",
-            "reload": "lifecycle",
-            "warmup": "execution",
-            "catalog_fallback": "catalog_fallback",
-            "stats": "stats",
-            "install_trained_model": "execution",
-            "trained_model_receipt": "backend_read",
-            "managed_evaluation_profile": "backend_read",
-            "managed_evaluation_receipt": "backend_read",
-            "managed_evaluation_seal": "execution",
-            "versions": "backend_read",
-            "plugin_ui_rpc": "backend_read",
-        }[self.operation]
+        expected_purpose, binding_kind = BACKEND_CONTROL_ENDPOINTS[self.operation]
         if (
             self.endpoint_subject.registry_id != self.registry_id
             or self.endpoint_subject.request_id != self.request_id
             or self.endpoint_subject.purpose != expected_purpose
         ):
             raise ValueError("backend control endpoint does not match operation")
-        binding_kind = {
-            "unload": "control",
-            "terminal_drain": "control",
-            "reload": "control",
-            "warmup": "scope",
-            "install_trained_model": "scope",
-            "managed_evaluation_seal": "scope",
-        }.get(self.operation)
         if binding_kind is None:
             if self.binding is not None or self.endpoint_subject.authority is not None:
                 raise ValueError("read endpoint cannot carry route authority")
@@ -261,6 +266,7 @@ class BackendControlRequest(_StrictModel):
                 "managed_evaluation_receipt",
                 "managed_evaluation_seal",
                 "plugin_ui_rpc",
+                "plugin_image_analysis",
             }
             and self.body is None
         ):
@@ -363,6 +369,54 @@ class BackendControlRequest(_StrictModel):
                 raise ValueError("plugin_ui_rpc payload must be finite JSON") from exc
             if len(encoded_payload) > PLUGIN_UI_MAX_PAYLOAD_BYTES:
                 raise ValueError("plugin_ui_rpc payload exceeds 256 KiB")
+        if self.operation == "plugin_image_analysis":
+            body = self.body or {}
+            expected = {
+                "method",
+                "panel_id",
+                "expected_revision",
+                "timeout_ms",
+                "model_variants",
+                "payload",
+            }
+            if (
+                set(body) != expected
+                or type(body["model_variants"]) is not dict
+                or any(
+                    type(k) is not str or not k or type(v) is not str or not v
+                    for k, v in body["model_variants"].items()
+                )
+            ):
+                raise ValueError("invalid plugin_image_analysis request")
+            validate_plugin_ui_identifier(
+                body["method"], label="plugin_image_analysis.method"
+            )
+            validate_plugin_ui_identifier(
+                body["panel_id"], label="plugin_image_analysis.panel_id"
+            )
+            if (
+                type(body["expected_revision"]) is not int
+                or body["expected_revision"] < 1
+                or type(body["timeout_ms"]) is not int
+                or not (
+                    1 <= body["timeout_ms"] <= PLUGIN_UI_IMAGE_ANALYSIS_MAX_TIMEOUT_MS
+                )
+                or type(body["payload"]) is not dict
+            ):
+                raise ValueError("invalid plugin_image_analysis request")
+            try:
+                encoded_payload = json.dumps(
+                    body["payload"],
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    "plugin_image_analysis payload must be finite JSON"
+                ) from exc
+            if len(encoded_payload) > PLUGIN_UI_MAX_PAYLOAD_BYTES:
+                raise ValueError("plugin_image_analysis payload exceeds 256 KiB")
         return self
 
 
@@ -625,6 +679,7 @@ def decode_backend_control_reply(request, value) -> BackendControlReply:
 
 
 __all__ = [
+    "BACKEND_CONTROL_ENDPOINTS",
     "BACKEND_CONTROL_PROTOCOL",
     "BACKEND_CONTROL_REPLY_MAX_BYTES",
     "BACKEND_CONTROL_REQUEST_MAX_BYTES",

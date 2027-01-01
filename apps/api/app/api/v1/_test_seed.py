@@ -3102,7 +3102,7 @@ async def _create_fixture_backend(db, providers, run_id, *, name, logical_key):
     from app.services.ml_backend import MLBackendService
 
     backend_service = MLBackendService(db)
-    provider = await providers.start(run_id)
+    provider = await providers.start(run_id, logical_key)
     provider_host = urlsplit(provider.url).hostname
     minio_raw = settings.s3_endpoint
     minio_port = (
@@ -3479,6 +3479,41 @@ async def seed_owned(
     return await _run_owned_seed(db, payload, "owned_seed", build, request)
 
 
+class SeedAlternateBackendRequest(SeedOwnedRequest):
+    project_id: UUID
+
+
+@router.post("/seed/alternate-backend", include_in_schema=False)
+async def seed_alternate_backend(
+    payload: SeedAlternateBackendRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Register a second provider for this run; project enablement uses the product API."""
+    from app.db.models.fixture_run import FixtureRunResource
+
+    async def build(scope, _admission_id):
+        project = await db.get(
+            FixtureRunResource, (payload.run_id, "project", payload.project_id)
+        )
+        if (
+            project is None
+            or project.state != "published"
+            or project.logical_key != "workbench"
+        ):
+            raise HTTPException(404, detail={"code": "fixture_project_not_found"})
+        backend = await _create_fixture_backend(
+            db,
+            request.app.state.fixture_backends,
+            payload.run_id,
+            name=f"{scope.registry_name} 备用",
+            logical_key="workbench-alternate",
+        )
+        return {"id": str(backend.id)}
+
+    return await _run_owned_seed(db, payload, "alternate_backend", build, request)
+
+
 class FixtureBackendControlRequest(SeedOwnedRequest):
     registry_id: UUID
     action: Literal[
@@ -3506,10 +3541,11 @@ async def fixture_backend_control(
         not in await _owned_resource_ids(db, payload.run_id, "registry")
     ):
         raise HTTPException(404, detail={"code": "fixture_backend_not_found"})
-    provider = request.app.state.fixture_backends.runs.get(payload.run_id)
-    if provider is None or provider.registry_id != payload.registry_id:
-        raise HTTPException(409, detail={"code": "fixture_backend_owner_unavailable"})
-    return await provider.control(payload.action, payload.value)
+    providers = request.app.state.fixture_backends.runs.get(payload.run_id, {})
+    for provider in providers.values():
+        if provider.registry_id == payload.registry_id:
+            return await provider.control(payload.action, payload.value)
+    raise HTTPException(409, detail={"code": "fixture_backend_owner_unavailable"})
 
 
 @router.post(

@@ -32,6 +32,11 @@ import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
 
 import { DeployerTargetPicker } from "./DeployerTargetPicker";
+import {
+  ManagedPanelAttachment,
+  panelForTarget,
+  type PanelAttachment,
+} from "./ManagedPanelAttachment";
 import { deployerFreePorts } from "./deployerDomain";
 import {
   DeployJobProgressPanel,
@@ -230,6 +235,7 @@ export function InferenceContainerDeployModal({
   const [imageUnsupportedReason, setImageUnsupportedReason] = useState<string | null>(null);
   const [rewriteNotice, setRewriteNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [selectedPanel, setSelectedPanel] = useState<PanelAttachment | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -266,11 +272,13 @@ export function InferenceContainerDeployModal({
   useEffect(() => {
     if (!open) {
       setFailedJob(null);
+      setSelectedPanel(null);
       setDraftFor(undefined);
       return;
     }
     if (draftFor === prefill) return;
     setDraftFor(prefill);
+    setSelectedPanel(null);
     setErrorMsg(null);
     setSubmitting(false);
     setResolvedMeta(null);
@@ -672,6 +680,14 @@ export function InferenceContainerDeployModal({
   const uvSource = runtimeMode === "uv_venv" ? selection : null;
   const manualSource = uvSource !== null && !autoUv;
   const targetPluginId = manualSource ? uvSource.ready?.result.plugin_id : catalogId;
+  const attachment = panelForTarget(
+    selectedPanel,
+    runtimeMode,
+    targetPluginId,
+    !manualSource && initialPrefill?.catalogId === catalogId
+      ? initialPrefill?.matchPluginIds
+      : undefined,
+  );
   const projectsQ = useQuery({
     queryKey: ["plugins", "manageable-projects", "deploy", targetPluginId || null],
     queryFn: () =>
@@ -816,6 +832,8 @@ export function InferenceContainerDeployModal({
     ) {
       return;
     }
+    if (attachment && attachment.state !== "ready") return;
+    const panel = attachment ? { panel_bundle: attachment.bundle } : {};
     const trimmedName = name.trim();
     if (!trimmedName) {
       setErrorMsg("请填写推理插件实例名称。");
@@ -863,6 +881,7 @@ export function InferenceContainerDeployModal({
       try {
         const created = await adminPluginDeploymentsApi.submitJob({
           action: "deploy_inference_ssh",
+          ...panel,
           expected_deployment: selectedNode.deployment,
           expected_runner_id: selectedNode.runner_id,
           target_project_ids: isPersonalEdition ? [] : selectedProjectIds,
@@ -893,6 +912,7 @@ export function InferenceContainerDeployModal({
       try {
         const created = await adminPluginDeploymentsApi.submitJob({
           action: "deploy_inference_uv",
+          ...panel,
           expected_deployment: selectedNode.deployment,
           expected_runner_id: selectedNode.runner_id,
           target_project_ids: isPersonalEdition ? [] : selectedProjectIds,
@@ -946,6 +966,7 @@ export function InferenceContainerDeployModal({
     try {
       const created = await adminPluginDeploymentsApi.submitJob({
         action: "deploy_inference_container",
+        ...panel,
         expected_deployment: selectedNode.deployment,
         expected_runner_id: selectedNode.runner_id,
         target_project_ids: isPersonalEdition ? [] : selectedProjectIds,
@@ -1788,6 +1809,11 @@ export function InferenceContainerDeployModal({
               </div>
             )}
 
+            <ManagedPanelAttachment
+              value={attachment}
+              onChange={setSelectedPanel}
+              disabled={submitting || resolvingImage}
+            />
             <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
               <Button type="button" size="sm" variant="ghost" onClick={onClose}>
                 取消
@@ -1802,6 +1828,7 @@ export function InferenceContainerDeployModal({
                   resolvingImage ||
                   invalidPort ||
                   missingGpu ||
+                  (attachment !== null && attachment.state !== "ready") ||
                   (uvSource !== null && !uvSource.payload) ||
                   Boolean(targetUnsupportedReason)
                 }

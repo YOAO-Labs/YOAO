@@ -6530,6 +6530,13 @@
             "title": "Text Driven Trackers",
             "type": "array"
           },
+          "tracker_options": {
+            "items": {
+              "$ref": "#/components/schemas/TrackerOption"
+            },
+            "title": "Tracker Options",
+            "type": "array"
+          },
           "ui_modes": {
             "items": {
               "$ref": "#/components/schemas/InferenceUiModeV1"
@@ -7855,6 +7862,97 @@
         "title": "Body_interactive_annotating_frame_api_v1_projects__project_id__ml_backends__backend_id__interactive_annotating_frame_post",
         "type": "object"
       },
+      "Body_post_workbench_plugin_install_api_v1_workbench_plugins_install_post": {
+        "properties": {
+          "bundle": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Bundle",
+            "type": "string"
+          },
+          "expected_preflight_digest": {
+            "title": "Expected Preflight Digest",
+            "type": "string"
+          },
+          "install_source": {
+            "default": "offline_bundle",
+            "title": "Install Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle",
+          "expected_preflight_digest"
+        ],
+        "title": "Body_post_workbench_plugin_install_api_v1_workbench_plugins_install_post",
+        "type": "object"
+      },
+      "Body_post_workbench_plugin_preflight_api_v1_workbench_plugins_preflight_post": {
+        "properties": {
+          "bundle": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Bundle",
+            "type": "string"
+          },
+          "install_source": {
+            "default": "offline_bundle",
+            "title": "Install Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "Body_post_workbench_plugin_preflight_api_v1_workbench_plugins_preflight_post",
+        "type": "object"
+      },
+      "Body_post_workbench_plugin_update_api_v1_workbench_plugins_installations__installation_id__update_post": {
+        "properties": {
+          "bundle": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Bundle",
+            "type": "string"
+          },
+          "confirm_changes": {
+            "default": false,
+            "title": "Confirm Changes",
+            "type": "boolean"
+          },
+          "expected_preflight_digest": {
+            "title": "Expected Preflight Digest",
+            "type": "string"
+          },
+          "install_source": {
+            "default": "offline_bundle",
+            "title": "Install Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle",
+          "expected_preflight_digest"
+        ],
+        "title": "Body_post_workbench_plugin_update_api_v1_workbench_plugins_installations__installation_id__update_post",
+        "type": "object"
+      },
+      "Body_post_workbench_plugin_update_preflight_api_v1_workbench_plugins_installations__installation_id__update_preflight_post": {
+        "properties": {
+          "bundle": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Bundle",
+            "type": "string"
+          },
+          "install_source": {
+            "default": "offline_bundle",
+            "title": "Install Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "Body_post_workbench_plugin_update_preflight_api_v1_workbench_plugins_installations__installation_id__update_preflight_post",
+        "type": "object"
+      },
       "Body_predict_frame_api_v1_projects__project_id__ml_backends__backend_id__predict_frame_post": {
         "properties": {
           "config": {
@@ -7883,6 +7981,20 @@
           "frame_index"
         ],
         "title": "Body_predict_frame_api_v1_projects__project_id__ml_backends__backend_id__predict_frame_post",
+        "type": "object"
+      },
+      "Body_preflight_managed_panel_bundle_api_v1_admin_plugin_deployments_panel_preflight_post": {
+        "properties": {
+          "bundle": {
+            "contentMediaType": "application/octet-stream",
+            "title": "Bundle",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "Body_preflight_managed_panel_bundle_api_v1_admin_plugin_deployments_panel_preflight_post",
         "type": "object"
       },
       "Body_upload_avatar_api_v1_auth_me_avatar_post": {
@@ -11154,6 +11266,13 @@
             "title": "State",
             "type": "string"
           },
+          "tracker_options": {
+            "items": {
+              "$ref": "#/components/schemas/TrackerOption"
+            },
+            "title": "Tracker Options",
+            "type": "array"
+          },
           "warmup_endpoint": {
             "default": false,
             "title": "Warmup Endpoint",
@@ -12688,7 +12807,8 @@
             "enum": [
               "inference",
               "trainer",
-              "format_adapter"
+              "format_adapter",
+              "workbench"
             ],
             "title": "Extension Point",
             "type": "string"
@@ -13051,7 +13171,8 @@
                 "enum": [
                   "inference",
                   "trainer",
-                  "format_adapter"
+                  "format_adapter",
+                  "workbench"
                 ],
                 "type": "string"
               },
@@ -26586,6 +26707,242 @@
         "title": "HealthWorker",
         "type": "object"
       },
+      "Heatmap2DDataV1": {
+        "additionalProperties": false,
+        "description": "Bounded single-channel numeric 2D heatmap with explicit coordinate transform.",
+        "properties": {
+          "encoding": {
+            "default": "float_list",
+            "enum": [
+              "float_list",
+              "float32_le_b64"
+            ],
+            "title": "Encoding",
+            "type": "string"
+          },
+          "height": {
+            "maximum": 512.0,
+            "minimum": 1.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "transform": {
+            "$ref": "#/components/schemas/HeatmapCoordinateTransformV1"
+          },
+          "value_range": {
+            "default": [
+              0.0,
+              1.0
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Value Range",
+            "type": "array"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          },
+          "values_b64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values B64"
+          },
+          "width": {
+            "maximum": 512.0,
+            "minimum": 1.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height",
+          "transform"
+        ],
+        "title": "Heatmap2DDataV1",
+        "type": "object"
+      },
+      "Heatmap2DStatsV1": {
+        "additionalProperties": false,
+        "description": "Safe scalar summary statistics derived by the host from a validated heatmap.",
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "mean": {
+            "title": "Mean",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          },
+          "nonzero_fraction": {
+            "title": "Nonzero Fraction",
+            "type": "number"
+          }
+        },
+        "required": [
+          "min",
+          "max",
+          "mean",
+          "nonzero_fraction"
+        ],
+        "title": "Heatmap2DStatsV1",
+        "type": "object"
+      },
+      "HeatmapCoordinateTransformV1": {
+        "additionalProperties": false,
+        "description": "Explicit scale, crop, and padding mapping from model input coordinates back to original image pixels.",
+        "properties": {
+          "crop": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeatmapCropBoxV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_height": {
+            "maximum": 16384.0,
+            "minimum": 1.0,
+            "title": "Input Height",
+            "type": "integer"
+          },
+          "input_width": {
+            "maximum": 16384.0,
+            "minimum": 1.0,
+            "title": "Input Width",
+            "type": "integer"
+          },
+          "pad": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeatmapPaddingV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scale_x": {
+            "title": "Scale X",
+            "type": "number"
+          },
+          "scale_y": {
+            "title": "Scale Y",
+            "type": "number"
+          },
+          "source_height": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Source Height",
+            "type": "integer"
+          },
+          "source_width": {
+            "maximum": 65536.0,
+            "minimum": 1.0,
+            "title": "Source Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_width",
+          "source_height",
+          "input_width",
+          "input_height",
+          "scale_x",
+          "scale_y"
+        ],
+        "title": "HeatmapCoordinateTransformV1",
+        "type": "object"
+      },
+      "HeatmapCropBoxV1": {
+        "additionalProperties": false,
+        "description": "Cropped region in original image pixel coordinates [0, source_width] x [0, source_height].",
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "number"
+          },
+          "width": {
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "HeatmapCropBoxV1",
+        "type": "object"
+      },
+      "HeatmapPaddingV1": {
+        "additionalProperties": false,
+        "description": "Letterbox / border padding in model input tensor pixel coordinates.",
+        "properties": {
+          "bottom": {
+            "default": 0.0,
+            "title": "Bottom",
+            "type": "number"
+          },
+          "left": {
+            "default": 0.0,
+            "title": "Left",
+            "type": "number"
+          },
+          "right": {
+            "default": 0.0,
+            "title": "Right",
+            "type": "number"
+          },
+          "top": {
+            "default": 0.0,
+            "title": "Top",
+            "type": "number"
+          }
+        },
+        "title": "HeatmapPaddingV1",
+        "type": "object"
+      },
       "HistoryEntry": {
         "description": "一条历史事件 — audit 或 comment 统一外形。\n\nkind ∈ { audit, comment }；audit 含 action + detail；comment 含 body + comment_id。\n所有事件按 timestamp 倒序合并。",
         "properties": {
@@ -29190,7 +29547,8 @@
               "inference",
               "trainer",
               "format_adapter",
-              "theme"
+              "theme",
+              "workbench"
             ],
             "title": "Extension Point",
             "type": "string"
@@ -32993,7 +33351,8 @@
               "inference",
               "trainer",
               "format_adapter",
-              "notification_channel"
+              "notification_channel",
+              "workbench"
             ],
             "title": "Extension Point",
             "type": "string"
@@ -35128,6 +35487,27 @@
           "existing"
         ],
         "title": "ManagedOriginalVerificationStart",
+        "type": "object"
+      },
+      "ManagedPanelBundle": {
+        "additionalProperties": false,
+        "properties": {
+          "bundle_b64": {
+            "maxLength": 2796204,
+            "title": "Bundle B64",
+            "type": "string"
+          },
+          "preflight_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Preflight Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle_b64",
+          "preflight_digest"
+        ],
+        "title": "ManagedPanelBundle",
         "type": "object"
       },
       "ManagerStatus": {
@@ -40616,7 +40996,7 @@
       },
       "NamedWorkspacePreset": {
         "additionalProperties": false,
-        "description": "A layout the user explicitly saved, alongside the live per-context snapshot.\n\nSaving is a personal shortcut: the entry records the context it was captured\nin so the client only offers it for the matching work type. The snapshot\nitself reuses the live envelope grammar, so a preset can never describe a\nlayout the workspace could not restore.",
+        "description": "A layout the user explicitly saved, alongside the live per-context snapshot.",
         "properties": {
           "context": {
             "enum": [
@@ -40646,7 +41026,8 @@
               6,
               7,
               8,
-              9
+              9,
+              10
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -45362,6 +45743,16 @@
               }
             ]
           },
+          "panel_bundle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManagedPanelBundle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "target_project_ids": {
             "items": {
               "format": "uuid",
@@ -47193,7 +47584,8 @@
               "inference",
               "trainer",
               "format_adapter",
-              "notification_channel"
+              "notification_channel",
+              "workbench"
             ],
             "title": "Extension Point",
             "type": "string"
@@ -47841,6 +48233,18 @@
           "resource": {
             "$ref": "#/components/schemas/PluginResourceBinding"
           },
+          "source_tree_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Tree Sha256"
+          },
           "start_ticks": {
             "anyOf": [
               {
@@ -48364,6 +48768,61 @@
         "title": "PluginSvgIconV1",
         "type": "object"
       },
+      "PluginUiActionTargetOut": {
+        "properties": {
+          "annotation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotation Id"
+          },
+          "frame_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "kind": {
+            "enum": [
+              "focus_annotation",
+              "seek_frame"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Hint"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "kind"
+        ],
+        "title": "PluginUiActionTargetOut",
+        "type": "object"
+      },
       "PluginUiApprovalDiffMethodChangeOut": {
         "properties": {
           "input_schema_changed": {
@@ -48750,6 +49209,425 @@
         "title": "PluginUiApprovalDiffPanelOut",
         "type": "object"
       },
+      "PluginUiHostCapabilitiesOut": {
+        "properties": {
+          "bridge_version": {
+            "default": "1.1",
+            "title": "Bridge Version",
+            "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "sandbox_desktop_enabled": {
+            "default": false,
+            "title": "Sandbox Desktop Enabled",
+            "type": "boolean"
+          },
+          "sandbox_web_enabled": {
+            "default": false,
+            "title": "Sandbox Web Enabled",
+            "type": "boolean"
+          }
+        },
+        "title": "PluginUiHostCapabilitiesOut",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisBindingOut": {
+        "properties": {
+          "image_version": {
+            "title": "Image Version",
+            "type": "string"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installation_revision": {
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "panel_id": {
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "target": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Target",
+            "type": "object"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "project_id",
+          "task_id",
+          "image_version",
+          "installation_id",
+          "installation_revision",
+          "panel_id",
+          "method",
+          "model_id"
+        ],
+        "title": "PluginUiImageAnalysisBindingOut",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisModelSpecV1": {
+        "additionalProperties": false,
+        "description": "Analysis model declaration exposed to the host and sandbox without media access.",
+        "properties": {
+          "default_colormap": {
+            "default": "inferno",
+            "enum": [
+              "inferno",
+              "viridis",
+              "turbo",
+              "magma",
+              "jet",
+              "grayscale"
+            ],
+            "title": "Default Colormap",
+            "type": "string"
+          },
+          "default_opacity": {
+            "default": 0.55,
+            "title": "Default Opacity",
+            "type": "number"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "model_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model Id",
+            "type": "string"
+          },
+          "output_types": {
+            "items": {
+              "const": "heatmap_2d",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Output Types",
+            "type": "array"
+          },
+          "supported_colormaps": {
+            "items": {
+              "enum": [
+                "inferno",
+                "viridis",
+                "turbo",
+                "magma",
+                "jet",
+                "grayscale"
+              ],
+              "type": "string"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Supported Colormaps",
+            "type": "array"
+          },
+          "target_groups": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiImageAnalysisOptionGroupV1"
+            },
+            "maxItems": 8,
+            "title": "Target Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "PluginUiImageAnalysisModelSpecV1",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisOptionGroupV1": {
+        "additionalProperties": false,
+        "description": "One group of selectable targets declared by a read-only image analysis model.",
+        "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "key": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiImageAnalysisTargetOptionV1"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "title": "Options",
+            "type": "array"
+          },
+          "required": {
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "options"
+        ],
+        "title": "PluginUiImageAnalysisOptionGroupV1",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_image_version": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Image Version"
+          },
+          "installation_revision": {
+            "minimum": 1.0,
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "model_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Model Id",
+            "type": "string"
+          },
+          "panel_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "session_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          },
+          "target": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Target",
+            "type": "object"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "panel_id",
+          "installation_revision",
+          "session_id",
+          "model_id"
+        ],
+        "title": "PluginUiImageAnalysisRequest",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisResponse": {
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/PluginUiImageAnalysisBindingOut"
+          },
+          "context": {
+            "enum": [
+              "annotate:image",
+              "annotate:video",
+              "review:image",
+              "review:video"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "heatmap": {
+            "$ref": "#/components/schemas/Heatmap2DDataV1"
+          },
+          "result_ref": {
+            "title": "Result Ref",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/Heatmap2DStatsV1"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "timing_ms": {
+            "$ref": "#/components/schemas/PluginUiRpcTimingOut"
+          }
+        },
+        "required": [
+          "result_ref",
+          "context",
+          "binding",
+          "heatmap",
+          "stats",
+          "timing_ms"
+        ],
+        "title": "PluginUiImageAnalysisResponse",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisSpecV1": {
+        "additionalProperties": false,
+        "description": "Panel-level declaration for controlled read-only image analysis and 2D heatmaps.",
+        "properties": {
+          "method": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Method",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiImageAnalysisModelSpecV1"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Models",
+            "type": "array"
+          },
+          "output_types": {
+            "items": {
+              "const": "heatmap_2d",
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Output Types",
+            "type": "array"
+          },
+          "protocol": {
+            "const": "yoao-image-analysis/v1",
+            "default": "yoao-image-analysis/v1",
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "models"
+        ],
+        "title": "PluginUiImageAnalysisSpecV1",
+        "type": "object"
+      },
+      "PluginUiImageAnalysisTargetOptionV1": {
+        "additionalProperties": false,
+        "description": "One selectable analysis target value (e.g. class or feature layer).",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "PluginUiImageAnalysisTargetOptionV1",
+        "type": "object"
+      },
       "PluginUiManifestV1": {
         "additionalProperties": false,
         "description": "Optional UI declaration on yoao-extension-manifest/v1.",
@@ -48768,20 +49646,30 @@
               "$ref": "#/components/schemas/PluginUiRpcMethodV1"
             },
             "maxItems": 16,
-            "minItems": 1,
             "title": "Rpc Methods",
             "type": "array"
           }
         },
         "required": [
-          "panels",
-          "rpc_methods"
+          "panels"
         ],
         "title": "PluginUiManifestV1",
         "type": "object"
       },
       "PluginUiMethodSummaryOut": {
         "properties": {
+          "analysis_protocol": {
+            "anyOf": [
+              {
+                "const": "yoao-image-analysis/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Protocol"
+          },
           "description": {
             "anyOf": [
               {
@@ -48805,7 +49693,8 @@
           "output_kind": {
             "enum": [
               "ui_view",
-              "proposal_bundle"
+              "proposal_bundle",
+              "image_analysis_heatmap"
             ],
             "title": "Output Kind",
             "type": "string"
@@ -48831,16 +49720,22 @@
             "type": "integer"
           },
           "view_protocol": {
-            "const": "yoao-ui-view/v1",
-            "title": "View Protocol",
-            "type": "string"
+            "anyOf": [
+              {
+                "const": "yoao-ui-view/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Protocol"
           }
         },
         "required": [
           "name",
           "read_only",
           "output_kind",
-          "view_protocol",
           "timeout_ms"
         ],
         "title": "PluginUiMethodSummaryOut",
@@ -48872,6 +49767,15 @@
             ],
             "title": "Description"
           },
+          "extension_point": {
+            "default": "inference",
+            "enum": [
+              "inference",
+              "workbench"
+            ],
+            "title": "Extension Point",
+            "type": "string"
+          },
           "icon_url": {
             "anyOf": [
               {
@@ -48883,9 +49787,26 @@
             ],
             "title": "Icon Url"
           },
+          "image_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiImageAnalysisSpecV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "initial_method": {
-            "title": "Initial Method",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Method"
           },
           "installation_id": {
             "format": "uuid",
@@ -48927,7 +49848,10 @@
             "type": "array"
           },
           "renderer": {
-            "const": "declarative",
+            "enum": [
+              "declarative",
+              "webview"
+            ],
             "title": "Renderer",
             "type": "string"
           },
@@ -48937,6 +49861,16 @@
             },
             "title": "Rpc Methods",
             "type": "array"
+          },
+          "sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiSandboxMetaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "slot": {
             "const": "workbench.inspector",
@@ -48948,9 +49882,16 @@
             "type": "string"
           },
           "view_protocol": {
-            "const": "yoao-ui-view/v1",
-            "title": "View Protocol",
-            "type": "string"
+            "anyOf": [
+              {
+                "const": "yoao-ui-view/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Protocol"
           }
         },
         "required": [
@@ -48963,18 +49904,14 @@
           "title",
           "slot",
           "renderer",
-          "view_protocol",
-          "contexts",
-          "methods",
-          "initial_method",
-          "rpc_methods"
+          "contexts"
         ],
         "title": "PluginUiPanelDiscoveryOut",
         "type": "object"
       },
       "PluginUiPanelV1": {
         "additionalProperties": false,
-        "description": "Frozen declaration of one workbench inspector panel.",
+        "description": "Frozen declaration of one workbench inspector panel (declarative or sandboxed webview).",
         "properties": {
           "contexts": {
             "items": {
@@ -49009,19 +49946,32 @@
             "title": "Id",
             "type": "string"
           },
+          "image_analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiImageAnalysisSpecV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "initial_method": {
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
-            "title": "Initial Method",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial Method"
           },
           "methods": {
             "items": {
               "type": "string"
             },
             "maxItems": 16,
-            "minItems": 1,
             "title": "Methods",
             "type": "array"
           },
@@ -49034,10 +49984,23 @@
             "type": "array"
           },
           "renderer": {
-            "const": "declarative",
             "default": "declarative",
+            "enum": [
+              "declarative",
+              "webview"
+            ],
             "title": "Renderer",
             "type": "string"
+          },
+          "sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiSandboxSpecV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "slot": {
             "const": "workbench.inspector",
@@ -49052,24 +50015,31 @@
             "type": "string"
           },
           "view_protocol": {
-            "const": "yoao-ui-view/v1",
-            "default": "yoao-ui-view/v1",
-            "title": "View Protocol",
-            "type": "string"
+            "anyOf": [
+              {
+                "const": "yoao-ui-view/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Protocol"
           }
         },
         "required": [
           "id",
           "title",
-          "contexts",
-          "methods",
-          "initial_method"
+          "contexts"
         ],
         "title": "PluginUiPanelV1",
         "type": "object"
       },
       "PluginUiPanelsResponse": {
         "properties": {
+          "host_capabilities": {
+            "$ref": "#/components/schemas/PluginUiHostCapabilitiesOut"
+          },
           "panels": {
             "items": {
               "$ref": "#/components/schemas/PluginUiPanelDiscoveryOut"
@@ -49648,6 +50618,18 @@
         "additionalProperties": false,
         "description": "Frozen declaration of one plugin UI RPC method (read-only view or write proposal).",
         "properties": {
+          "analysis_protocol": {
+            "anyOf": [
+              {
+                "const": "yoao-image-analysis/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Protocol"
+          },
           "description": {
             "anyOf": [
               {
@@ -49675,7 +50657,8 @@
             "default": "ui_view",
             "enum": [
               "ui_view",
-              "proposal_bundle"
+              "proposal_bundle",
+              "image_analysis_heatmap"
             ],
             "title": "Output Kind",
             "type": "string"
@@ -49699,15 +50682,22 @@
           "timeout_ms": {
             "default": 5000,
             "exclusiveMinimum": 0.0,
-            "maximum": 15000.0,
+            "maximum": 30000.0,
             "title": "Timeout Ms",
             "type": "integer"
           },
           "view_protocol": {
-            "const": "yoao-ui-view/v1",
+            "anyOf": [
+              {
+                "const": "yoao-ui-view/v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": "yoao-ui-view/v1",
-            "title": "View Protocol",
-            "type": "string"
+            "title": "View Protocol"
           }
         },
         "required": [
@@ -49749,6 +50739,529 @@
           "inference_ms"
         ],
         "title": "PluginUiRpcTimingOut",
+        "type": "object"
+      },
+      "PluginUiSandboxMetaOut": {
+        "properties": {
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "focus_annotation",
+                "seek_frame",
+                "invoke_rpc",
+                "analyze_image"
+              ],
+              "type": "string"
+            },
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "bridge_version": {
+            "title": "Bridge Version",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "task_summary",
+              "backend_rpc"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "entry": {
+            "title": "Entry",
+            "type": "string"
+          },
+          "media_type": {
+            "enum": [
+              "application/javascript",
+              "text/javascript"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          },
+          "required_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Capabilities",
+            "type": "array"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "summary_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiSandboxSummaryFieldsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targets": {
+            "items": {
+              "enum": [
+                "web",
+                "desktop"
+              ],
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry",
+          "media_type",
+          "sha256",
+          "size_bytes",
+          "targets",
+          "bridge_version",
+          "required_capabilities",
+          "data_source"
+        ],
+        "title": "PluginUiSandboxMetaOut",
+        "type": "object"
+      },
+      "PluginUiSandboxSpecV1": {
+        "additionalProperties": false,
+        "description": "Frozen specification for a prebuilt sandboxed webview panel worker.",
+        "properties": {
+          "allowed_actions": {
+            "items": {
+              "enum": [
+                "focus_annotation",
+                "seek_frame",
+                "invoke_rpc",
+                "analyze_image"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Allowed Actions",
+            "type": "array"
+          },
+          "bridge_version": {
+            "default": "1.1",
+            "maxLength": 16,
+            "minLength": 3,
+            "title": "Bridge Version",
+            "type": "string"
+          },
+          "data_source": {
+            "enum": [
+              "task_summary",
+              "backend_rpc"
+            ],
+            "title": "Data Source",
+            "type": "string"
+          },
+          "entry": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Entry",
+            "type": "string"
+          },
+          "media_type": {
+            "default": "application/javascript",
+            "enum": [
+              "application/javascript",
+              "text/javascript"
+            ],
+            "title": "Media Type",
+            "type": "string"
+          },
+          "required_capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Required Capabilities",
+            "type": "array"
+          },
+          "sha256": {
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "maximum": 131072.0,
+            "minimum": 1.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "summary_fields": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginUiSummaryFieldsV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targets": {
+            "items": {
+              "enum": [
+                "web",
+                "desktop"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry",
+          "sha256",
+          "size_bytes",
+          "targets",
+          "required_capabilities",
+          "data_source"
+        ],
+        "title": "PluginUiSandboxSpecV1",
+        "type": "object"
+      },
+      "PluginUiSandboxSummaryFieldsOut": {
+        "properties": {
+          "attributes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attributes",
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "enum": [
+                "label",
+                "type",
+                "frame_index",
+                "track_id",
+                "is_locked"
+              ],
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          }
+        },
+        "title": "PluginUiSandboxSummaryFieldsOut",
+        "type": "object"
+      },
+      "PluginUiSummaryFieldsV1": {
+        "additionalProperties": false,
+        "description": "Explicit whitelist of authorized task summary fields for pure-frontend panels.",
+        "properties": {
+          "attributes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Attributes",
+            "type": "array"
+          },
+          "fields": {
+            "items": {
+              "enum": [
+                "label",
+                "type",
+                "frame_index",
+                "track_id",
+                "is_locked"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Fields",
+            "type": "array"
+          }
+        },
+        "title": "PluginUiSummaryFieldsV1",
+        "type": "object"
+      },
+      "PluginUiSummaryItemOut": {
+        "properties": {
+          "action_ref": {
+            "title": "Action Ref",
+            "type": "string"
+          },
+          "attributes": {
+            "additionalProperties": true,
+            "title": "Attributes",
+            "type": "object"
+          },
+          "frame_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "is_locked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Locked"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "track_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Id"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "action_ref"
+        ],
+        "title": "PluginUiSummaryItemOut",
+        "type": "object"
+      },
+      "PluginUiTaskSummaryPayloadOut": {
+        "properties": {
+          "approved_attributes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approved Attributes",
+            "type": "array"
+          },
+          "approved_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Approved Fields",
+            "type": "array"
+          },
+          "context": {
+            "enum": [
+              "annotate:image",
+              "annotate:video",
+              "review:image",
+              "review:video"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "frame_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiSummaryItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "annotate",
+              "review"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "protocol": {
+            "const": "yoao-task-summary/v1",
+            "default": "yoao-task-summary/v1",
+            "title": "Protocol",
+            "type": "string"
+          },
+          "returned_count": {
+            "default": 0,
+            "title": "Returned Count",
+            "type": "integer"
+          },
+          "task_file_type": {
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Task File Type",
+            "type": "string"
+          },
+          "total_count": {
+            "default": 0,
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "context",
+          "mode",
+          "task_file_type"
+        ],
+        "title": "PluginUiTaskSummaryPayloadOut",
+        "type": "object"
+      },
+      "PluginUiTaskSummaryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "frame_index": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Index"
+          },
+          "installation_revision": {
+            "minimum": 1.0,
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "panel_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "selected_annotation_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Selected Annotation Ids",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "video_segment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Segment Id"
+          }
+        },
+        "required": [
+          "task_id",
+          "panel_id",
+          "installation_revision"
+        ],
+        "title": "PluginUiTaskSummaryRequest",
+        "type": "object"
+      },
+      "PluginUiTaskSummaryResponse": {
+        "properties": {
+          "action_targets": {
+            "items": {
+              "$ref": "#/components/schemas/PluginUiActionTargetOut"
+            },
+            "title": "Action Targets",
+            "type": "array"
+          },
+          "context": {
+            "enum": [
+              "annotate:image",
+              "annotate:video",
+              "review:image",
+              "review:video"
+            ],
+            "title": "Context",
+            "type": "string"
+          },
+          "installation_id": {
+            "format": "uuid",
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "installation_revision": {
+            "title": "Installation Revision",
+            "type": "integer"
+          },
+          "panel_id": {
+            "title": "Panel Id",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/PluginUiTaskSummaryPayloadOut"
+          }
+        },
+        "required": [
+          "installation_id",
+          "installation_revision",
+          "panel_id",
+          "context",
+          "summary"
+        ],
+        "title": "PluginUiTaskSummaryResponse",
         "type": "object"
       },
       "PluginUiViewV1": {
@@ -49977,6 +51490,16 @@
             "default": false,
             "title": "Migrate Legacy",
             "type": "boolean"
+          },
+          "panel_bundle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManagedPanelBundle"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "PluginUpdateApplyIn",
@@ -50298,6 +51821,17 @@
                 "type": "null"
               }
             ]
+          },
+          "manifest_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Sha256"
           },
           "message": {
             "anyOf": [
@@ -53543,6 +55077,30 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "panel_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Panel Job Id"
+          },
+          "panel_source_tree_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Panel Source Tree Sha256"
           },
           "resource": {
             "$ref": "#/components/schemas/PluginResourceBinding"
@@ -58885,7 +60443,8 @@
               "inference",
               "trainer",
               "format_adapter",
-              "notification_channel"
+              "notification_channel",
+              "workbench"
             ],
             "title": "Extension Point",
             "type": "string"
@@ -77621,6 +79180,146 @@
         "title": "TrackerExemplar",
         "type": "object"
       },
+      "TrackerOption": {
+        "properties": {
+          "correction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mask",
+                  "bbox"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correction"
+          },
+          "correction_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correction Label"
+          },
+          "correction_priority": {
+            "title": "Correction Priority",
+            "type": "integer"
+          },
+          "default_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Variant"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "discovery_only": {
+            "title": "Discovery Only",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_window_frames": {
+            "title": "Max Window Frames",
+            "type": "integer"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "model_key": {
+            "title": "Model Key",
+            "type": "string"
+          },
+          "outputs": {
+            "items": {
+              "enum": [
+                "bbox",
+                "polygon",
+                "mask"
+              ],
+              "type": "string"
+            },
+            "title": "Outputs",
+            "type": "array"
+          },
+          "seed_modes": {
+            "items": {
+              "enum": [
+                "point",
+                "box"
+              ],
+              "type": "string"
+            },
+            "title": "Seed Modes",
+            "type": "array"
+          },
+          "text_required": {
+            "title": "Text Required",
+            "type": "boolean"
+          },
+          "variant_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Title"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/TrackerVariant"
+            },
+            "title": "Variants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_key",
+          "model_id",
+          "label",
+          "description",
+          "text_required",
+          "discovery_only",
+          "seed_modes",
+          "outputs",
+          "max_window_frames",
+          "correction",
+          "correction_label",
+          "correction_priority",
+          "variant_title",
+          "variants",
+          "default_variant"
+        ],
+        "title": "TrackerOption",
+        "type": "object"
+      },
       "TrackerRetirementRedriveUnavailable": {
         "properties": {
           "job_id": {
@@ -77657,6 +79356,24 @@
           "detail"
         ],
         "title": "TrackerRetirementRedriveUnavailableResponse",
+        "type": "object"
+      },
+      "TrackerVariant": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "TrackerVariant",
         "type": "object"
       },
       "TrainedModelCreate": {
@@ -91648,6 +93365,34 @@
         "title": "VisibleIfRule",
         "type": "object"
       },
+      "WorkbenchBundleUrlRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_manifest_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Manifest Sha256"
+          },
+          "source_url": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_url"
+        ],
+        "title": "WorkbenchBundleUrlRequest",
+        "type": "object"
+      },
       "WorkbenchCommonPreferences": {
         "additionalProperties": false,
         "description": "跨模态通用偏好（性能观测等）。",
@@ -92059,6 +93804,299 @@
         "title": "WorkbenchLayoutPreferencesRead",
         "type": "object"
       },
+      "WorkbenchPluginInstallationOut": {
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "bundle_sha256": {
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "install_source": {
+            "title": "Install Source",
+            "type": "string"
+          },
+          "install_target": {
+            "title": "Install Target",
+            "type": "string"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "key_fingerprint": {
+            "title": "Key Fingerprint",
+            "type": "string"
+          },
+          "manifest_json": {
+            "additionalProperties": true,
+            "title": "Manifest Json",
+            "type": "object"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "permissions_json": {
+            "additionalProperties": true,
+            "title": "Permissions Json",
+            "type": "object"
+          },
+          "plugin_id": {
+            "title": "Plugin Id",
+            "type": "string"
+          },
+          "project_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchPluginProjectBindingOut"
+            },
+            "title": "Project Bindings",
+            "type": "array"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "publisher_verified": {
+            "title": "Publisher Verified",
+            "type": "boolean"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rollback_available": {
+            "default": false,
+            "title": "Rollback Available",
+            "type": "boolean"
+          },
+          "source_tier": {
+            "title": "Source Tier",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "installation_id",
+          "plugin_id",
+          "version",
+          "publisher",
+          "source_tier",
+          "status",
+          "revision",
+          "manifest_json",
+          "manifest_sha256",
+          "key_fingerprint",
+          "publisher_verified",
+          "install_target",
+          "install_source",
+          "bundle_sha256"
+        ],
+        "title": "WorkbenchPluginInstallationOut",
+        "type": "object"
+      },
+      "WorkbenchPluginListResponse": {
+        "properties": {
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+            },
+            "title": "Installations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "installations"
+        ],
+        "title": "WorkbenchPluginListResponse",
+        "type": "object"
+      },
+      "WorkbenchPluginPreflightOut": {
+        "properties": {
+          "block_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Message"
+          },
+          "block_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Reason"
+          },
+          "bundle_sha256": {
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "can_install": {
+            "title": "Can Install",
+            "type": "boolean"
+          },
+          "compatibility": {
+            "additionalProperties": true,
+            "title": "Compatibility",
+            "type": "object"
+          },
+          "confirmation": {
+            "additionalProperties": true,
+            "title": "Confirmation",
+            "type": "object"
+          },
+          "is_downgrade": {
+            "default": false,
+            "title": "Is Downgrade",
+            "type": "boolean"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "preflight_digest": {
+            "title": "Preflight Digest",
+            "type": "string"
+          },
+          "remediation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation"
+          },
+          "ui_approval_diff": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ui Approval Diff"
+          },
+          "verification": {
+            "additionalProperties": true,
+            "title": "Verification",
+            "type": "object"
+          }
+        },
+        "required": [
+          "bundle_sha256",
+          "preflight_digest",
+          "can_install",
+          "verification",
+          "compatibility",
+          "confirmation"
+        ],
+        "title": "WorkbenchPluginPreflightOut",
+        "type": "object"
+      },
+      "WorkbenchPluginProjectBindingOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "project_id",
+          "installation_id",
+          "enabled"
+        ],
+        "title": "WorkbenchPluginProjectBindingOut",
+        "type": "object"
+      },
       "WorkbenchPointcloudPreferences": {
         "additionalProperties": false,
         "description": "点云模态偏好与渲染、导航字段。",
@@ -92198,6 +94236,19 @@
           }
         },
         "title": "WorkbenchPreferencesRead",
+        "type": "object"
+      },
+      "WorkbenchProjectBindRequest": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "WorkbenchProjectBindRequest",
         "type": "object"
       },
       "WorkbenchShortcutPreferences": {
@@ -92377,7 +94428,7 @@
                 }
               ]
             },
-            "maxItems": 13,
+            "maxItems": 21,
             "minItems": 1,
             "title": "Data",
             "type": "array"
@@ -92431,7 +94482,8 @@
               6,
               7,
               8,
-              9
+              9,
+              10
             ],
             "title": "Schemaversion",
             "type": "integer"
@@ -92452,24 +94504,11 @@
         "properties": {
           "anchors": {
             "items": {
-              "enum": [
-                "canvas",
-                "task-queue",
-                "class-palette",
-                "inspector",
-                "discussion",
-                "history",
-                "ai-task",
-                "video-tracker",
-                "video-chapters",
-                "track-workbench",
-                "plugin-panel",
-                "tri-view",
-                "camera-view"
-              ],
+              "maxLength": 128,
+              "minLength": 1,
               "type": "string"
             },
-            "maxItems": 12,
+            "maxItems": 20,
             "minItems": 1,
             "title": "Anchors",
             "type": "array"
@@ -92491,21 +94530,8 @@
             "type": "number"
           },
           "reference": {
-            "enum": [
-              "canvas",
-              "task-queue",
-              "class-palette",
-              "inspector",
-              "discussion",
-              "history",
-              "ai-task",
-              "video-tracker",
-              "video-chapters",
-              "track-workbench",
-              "plugin-panel",
-              "tri-view",
-              "camera-view"
-            ],
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Reference",
             "type": "string"
           },
@@ -92608,21 +94634,8 @@
           "activeView": {
             "anyOf": [
               {
-                "enum": [
-                  "canvas",
-                  "task-queue",
-                  "class-palette",
-                  "inspector",
-                  "discussion",
-                  "history",
-                  "ai-task",
-                  "video-tracker",
-                  "video-chapters",
-                  "track-workbench",
-                  "plugin-panel",
-                  "tri-view",
-                  "camera-view"
-                ],
+                "maxLength": 128,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -92664,24 +94677,11 @@
           },
           "views": {
             "items": {
-              "enum": [
-                "canvas",
-                "task-queue",
-                "class-palette",
-                "inspector",
-                "discussion",
-                "history",
-                "ai-task",
-                "video-tracker",
-                "video-chapters",
-                "track-workbench",
-                "plugin-panel",
-                "tri-view",
-                "camera-view"
-              ],
+              "maxLength": 128,
+              "minLength": 1,
               "type": "string"
             },
-            "maxItems": 13,
+            "maxItems": 21,
             "title": "Views",
             "type": "array"
           }
@@ -92712,7 +94712,7 @@
             "items": {
               "$ref": "#/components/schemas/WorkspaceFloatingGroup"
             },
-            "maxItems": 13,
+            "maxItems": 21,
             "title": "Floatinggroups",
             "type": "array"
           },
@@ -92723,24 +94723,11 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspacePanel"
             },
-            "maxProperties": 13,
+            "maxProperties": 21,
             "minProperties": 5,
             "propertyNames": {
-              "enum": [
-                "canvas",
-                "task-queue",
-                "class-palette",
-                "inspector",
-                "discussion",
-                "history",
-                "ai-task",
-                "video-tracker",
-                "video-chapters",
-                "track-workbench",
-                "plugin-panel",
-                "tri-view",
-                "camera-view"
-              ]
+              "maxLength": 128,
+              "minLength": 1
             },
             "title": "Panels",
             "type": "object"
@@ -92800,7 +94787,7 @@
         "properties": {
           "location": {
             "items": {
-              "maximum": 12.0,
+              "maximum": 20.0,
               "minimum": 0.0,
               "type": "integer"
             },
@@ -92824,21 +94811,8 @@
             "type": "string"
           },
           "id": {
-            "enum": [
-              "canvas",
-              "task-queue",
-              "class-palette",
-              "inspector",
-              "discussion",
-              "history",
-              "ai-task",
-              "video-tracker",
-              "video-chapters",
-              "track-workbench",
-              "plugin-panel",
-              "tri-view",
-              "camera-view"
-            ],
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Id",
             "type": "string"
           },
@@ -92869,6 +94843,33 @@
           "renderer"
         ],
         "title": "WorkspacePanel",
+        "type": "object"
+      },
+      "WorkspacePluginHostState": {
+        "additionalProperties": false,
+        "properties": {
+          "activePanelKey": {
+            "anyOf": [
+              {
+                "maxLength": 112,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activepanelkey"
+          },
+          "tabOrder": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Taborder",
+            "type": "array"
+          }
+        },
+        "title": "WorkspacePluginHostState",
         "type": "object"
       },
       "WorkspacePosition": {
@@ -92921,7 +94922,7 @@
             "type": "string"
           },
           "index": {
-            "maximum": 12.0,
+            "maximum": 20.0,
             "minimum": 0.0,
             "title": "Index",
             "type": "integer"
@@ -92965,27 +94966,24 @@
           "layout": {
             "$ref": "#/components/schemas/WorkspaceLayout"
           },
+          "pluginHost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePluginHostState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "returns": {
             "additionalProperties": {
               "$ref": "#/components/schemas/WorkspaceReturn"
             },
-            "maxProperties": 12,
+            "maxProperties": 20,
             "propertyNames": {
-              "enum": [
-                "canvas",
-                "task-queue",
-                "class-palette",
-                "inspector",
-                "discussion",
-                "history",
-                "ai-task",
-                "video-tracker",
-                "video-chapters",
-                "track-workbench",
-                "plugin-panel",
-                "tri-view",
-                "camera-view"
-              ]
+              "maxLength": 128,
+              "minLength": 1
             },
             "title": "Returns",
             "type": "object"
@@ -97834,6 +99832,54 @@
           }
         ],
         "summary": "Revoke Plugin Deployer Node",
+        "tags": [
+          "admin-plugin-deployments"
+        ]
+      }
+    },
+    "/api/v1/admin/plugin-deployments/panel-preflight": {
+      "post": {
+        "operationId": "preflight_managed_panel_bundle_api_v1_admin_plugin_deployments_panel_preflight_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preflight_managed_panel_bundle_api_v1_admin_plugin_deployments_panel_preflight_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preflight Managed Panel Bundle Api V1 Admin Plugin Deployments Panel Preflight Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preflight Managed Panel Bundle",
         "tags": [
           "admin-plugin-deployments"
         ]
@@ -116461,7 +118507,8 @@
                 "inference",
                 "trainer",
                 "format_adapter",
-                "notification_channel"
+                "notification_channel",
+                "workbench"
               ],
               "title": "Extension Point",
               "type": "string"
@@ -116603,6 +118650,54 @@
           }
         ],
         "summary": "List Manageable Plugin Projects",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/workbench-bundle": {
+      "post": {
+        "description": "Download a checked workbench bundle for multipart preflight, without installing it.",
+        "operationId": "fetch_workbench_plugin_bundle_api_v1_plugins_workbench_bundle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchBundleUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fetch Workbench Plugin Bundle",
         "tags": [
           "plugins"
         ]
@@ -126623,6 +128718,172 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}": {
+      "post": {
+        "operationId": "post_project_plugin_image_analysis_api_v1_projects__project_id__plugins__installation_id__image_analysis__method__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "method",
+            "required": true,
+            "schema": {
+              "title": "Method",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiImageAnalysisRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUiImageAnalysisResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Invoke a user-initiated read-only image analysis method returning a bounded 2D heatmap",
+        "tags": [
+          "plugin-ui"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/plugins/{installation_id}/panels/{panel_id}/script": {
+      "get": {
+        "operationId": "get_project_plugin_ui_script_api_v1_projects__project_id__plugins__installation_id__panels__panel_id__script_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "panel_id",
+            "required": true,
+            "schema": {
+              "title": "Panel Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "installation_revision",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Installation Revision",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "default": "web",
+              "enum": [
+                "web",
+                "desktop"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deliver verified prebuilt panel.worker.js bytes for an active authorized sandbox panel",
+        "tags": [
+          "plugin-ui"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}": {
       "post": {
         "operationId": "post_project_plugin_ui_proposal_api_v1_projects__project_id__plugins__installation_id__proposals__method__post",
@@ -126772,6 +129033,74 @@
           }
         ],
         "summary": "Invoke a read-only plugin UI RPC method for a visible task",
+        "tags": [
+          "plugin-ui"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/plugins/{installation_id}/summary": {
+      "post": {
+        "operationId": "post_project_plugin_ui_summary_api_v1_projects__project_id__plugins__installation_id__summary_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiTaskSummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginUiTaskSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fetch an authorized field-filtered task summary for a pure-frontend sandbox panel",
         "tags": [
           "plugin-ui"
         ]
@@ -150460,6 +152789,542 @@
         "summary": "Get Video Segments",
         "tags": [
           "videos"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/install": {
+      "post": {
+        "description": "Complete single-confirmation installation of a verified pure-frontend workbench plugin.",
+        "operationId": "post_workbench_plugin_install_api_v1_workbench_plugins_install_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_workbench_plugin_install_api_v1_workbench_plugins_install_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Install",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations": {
+      "get": {
+        "description": "List installed pure-frontend workbench plugins and their project bindings.",
+        "operationId": "get_workbench_plugin_installations_api_v1_workbench_plugins_installations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Workbench Plugin Installations",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}": {
+      "delete": {
+        "operationId": "delete_workbench_plugin_installation_api_v1_workbench_plugins_installations__installation_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Workbench Plugin Installation",
+        "tags": [
+          "plugins"
+        ]
+      },
+      "get": {
+        "operationId": "get_workbench_plugin_installation_api_v1_workbench_plugins_installations__installation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Workbench Plugin Installation",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}/disable": {
+      "post": {
+        "operationId": "post_workbench_plugin_disable_api_v1_workbench_plugins_installations__installation_id__disable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Disable",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}/enable": {
+      "post": {
+        "operationId": "post_workbench_plugin_enable_api_v1_workbench_plugins_installations__installation_id__enable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Enable",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}/projects/{project_id}": {
+      "put": {
+        "operationId": "put_workbench_plugin_project_binding_api_v1_workbench_plugins_installations__installation_id__projects__project_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchProjectBindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginProjectBindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Put Workbench Plugin Project Binding",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}/rollback": {
+      "post": {
+        "operationId": "post_workbench_plugin_rollback_api_v1_workbench_plugins_installations__installation_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Rollback",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}/update": {
+      "post": {
+        "operationId": "post_workbench_plugin_update_api_v1_workbench_plugins_installations__installation_id__update_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_workbench_plugin_update_api_v1_workbench_plugins_installations__installation_id__update_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginInstallationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Update",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/installations/{installation_id}/update-preflight": {
+      "post": {
+        "operationId": "post_workbench_plugin_update_preflight_api_v1_workbench_plugins_installations__installation_id__update_preflight_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_workbench_plugin_update_preflight_api_v1_workbench_plugins_installations__installation_id__update_preflight_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginPreflightOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Update Preflight",
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/workbench-plugins/preflight": {
+      "post": {
+        "description": "Inspect a pure-frontend workbench plugin bundle without executing author code.",
+        "operationId": "post_workbench_plugin_preflight_api_v1_workbench_plugins_preflight_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_post_workbench_plugin_preflight_api_v1_workbench_plugins_preflight_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchPluginPreflightOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Post Workbench Plugin Preflight",
+        "tags": [
+          "plugins"
         ]
       }
     },

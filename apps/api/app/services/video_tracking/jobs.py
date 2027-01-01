@@ -51,6 +51,14 @@ from app.services.raster_mask_storage import (
 )
 from app.services.raster_mask_storage import validate_task_mask_dimensions
 from app.services.video_context import VideoContext, derive_step
+from app.services.inference_limits import capability_limits_from_settings
+from yoao_inference.tracker_options import (
+    COMBO_KEY,
+    COMBO_TRACKERS,
+    TRACKER_ADAPTER_KEYS,
+    correction_input,
+    tracker_window_limit,
+)
 from app.services.video_tracking.adapters import registered_tracker_models
 from app.services.video_tracking import runner as _runner
 from app.services.video_tracking.dispatch import VideoTrackerJobDispatcher
@@ -770,24 +778,6 @@ def _tracker_model_capability(
     return None
 
 
-def _native_correction_supported(model: dict) -> bool:
-    prompts = set(model.get("supported_prompts") or [])
-    inputs = set(model.get("supported_inputs") or [])
-    outputs = set(model.get("supported_geometric_outputs") or [])
-    return (
-        "correction_frame" in prompts
-        and "mask_prompt" in inputs
-        and "video" in inputs
-        and "mask" in outputs
-    )
-
-
-def _bbox_correction_supported(model: dict) -> bool:
-    inputs = set(model.get("supported_inputs") or [])
-    outputs = set(model.get("supported_geometric_outputs") or [])
-    return "video" in inputs and "bbox_prompt" in inputs and "mask" in outputs
-
-
 async def prepare_tracker_dispatch(
     db: AsyncSession,
     job_id: uuid.UUID,
@@ -1014,6 +1004,7 @@ async def create_video_mask_correction_job(
         backend is None
         or backend.state != "connected"
         or not await backend_service.is_enabled(task.project_id, payload.backend_id)
+        or payload.model_key not in TRACKER_ADAPTER_KEYS
         or payload.model_key
         not in set((capabilities or {}).get("supported_trackers") or [])
     ):
@@ -1037,8 +1028,9 @@ async def create_video_mask_correction_job(
             status_code=422,
             detail={"reason": "mask_output_unsupported"},
         )
-    native_mask = _native_correction_supported(model)
-    bbox_fallback = _bbox_correction_supported(model)
+    correction = correction_input(model)
+    native_mask = correction == "mask"
+    bbox_fallback = correction == "bbox"
     rle = await load_coco_rle(reference)
     seed_bbox = coco_rle_bbox_norm(rle)
     if not seed_bbox:
@@ -1065,10 +1057,8 @@ async def create_video_mask_correction_job(
             detail={"reason": "text_required_for_bbox_fallback"},
         )
 
-    platform_window_limit = (
-        int(settings.video_tracker_sam3_window_size_frames)
-        if payload.model_key.startswith("sam3")
-        else int(settings.video_tracker_window_size_frames)
+    platform_window_limit = tracker_window_limit(
+        payload.model_key, capability_limits_from_settings()
     )
     backend_window_limit = model.get("max_window_frames")
     if type(backend_window_limit) is not int or backend_window_limit <= 0:
@@ -1269,6 +1259,54 @@ async def _validate_sourceless_target(
         )
 
 
+def _validate_tracker_selection(
+    backend, payload: VideoTrackerPropagateRequest, *, has_source: bool
+) -> None:
+    caps = (backend.health_meta or {}).get("capabilities") or {}
+    options = caps.get("tracker_options")
+    if options is None:
+        return
+    option = next(
+        (item for item in options if item["model_key"] == payload.model_key), None
+    )
+    if option is None or (has_source and option["discovery_only"]):
+        raise HTTPException(
+            status_code=422, detail={"reason": "tracker_option_unavailable"}
+        )
+    variant = payload.sam_variant or payload.prompt.get("sam_variant")
+    if variant and not any(item["value"] == variant for item in option["variants"]):
+        raise HTTPException(
+            status_code=422, detail={"reason": "tracker_variant_unavailable"}
+        )
+    output = payload.output_geometry or payload.prompt.get("output_geometry")
+    if output and option["outputs"] and output not in option["outputs"]:
+        raise HTTPException(
+            status_code=422, detail={"reason": "tracker_output_unsupported"}
+        )
+    text = payload.text or payload.prompt.get("text")
+    if option["text_required"] and not (
+        (isinstance(text, str) and text.strip())
+        or (not option["discovery_only"] and payload.exemplars)
+    ):
+        raise HTTPException(status_code=422, detail={"reason": "tracker_text_required"})
+    seeds = payload.prompt.get("seeds", [])
+    if not isinstance(seeds, list) or (option["discovery_only"] and seeds):
+        raise HTTPException(status_code=422, detail={"reason": "invalid_tracker_seed"})
+    for seed in seeds:
+        if not isinstance(seed, dict) or not isinstance(seed.get("prompts", []), list):
+            raise HTTPException(
+                status_code=422, detail={"reason": "invalid_tracker_seed"}
+            )
+        for prompt in seed.get("prompts", []):
+            if not isinstance(prompt, dict) or (
+                (prompt.get("points") and "point" not in option["seed_modes"])
+                or (prompt.get("bbox") and "box" not in option["seed_modes"])
+            ):
+                raise HTTPException(
+                    status_code=422, detail={"reason": "tracker_seed_unsupported"}
+                )
+
+
 async def create_tracker_job(
     db: AsyncSession,
     *,
@@ -1280,7 +1318,9 @@ async def create_tracker_job(
     dispatcher: VideoTrackerJobDispatcher,
 ) -> VideoTrackerJobOut:
     _assert_frame_range(ctx, payload.from_frame, payload.to_frame)
-    known_models = set(registered_tracker_models()) | {"sam3_video_combo"}
+    known_models = set(registered_tracker_models())
+    if set(COMBO_TRACKERS) <= known_models:
+        known_models.add(COMBO_KEY)
     if payload.model_key not in known_models:
         raise HTTPException(
             status_code=422,
@@ -1288,8 +1328,8 @@ async def create_tracker_job(
         )
     if payload.model_key != "mock_bbox":
         required = (
-            ["sam3_video", "sam3_video_interactive"]
-            if payload.model_key == "sam3_video_combo"
+            list(COMBO_TRACKERS)
+            if payload.model_key == COMBO_KEY
             else [payload.model_key]
         )
         backend = await MLBackendService(db).get_tracker_backend_for_capabilities(
@@ -1303,6 +1343,11 @@ async def create_tracker_job(
                     f"{payload.model_key}"
                 ),
             )
+        _validate_tracker_selection(
+            backend,
+            payload,
+            has_source=annotation_id is not None or bool(payload.source_annotation_ids),
+        )
     multi_source_ids = payload.source_annotation_ids or []
     seed_prompt: dict = {}
     expected_source_versions: dict[str, int] = {}

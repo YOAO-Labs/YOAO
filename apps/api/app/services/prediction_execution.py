@@ -137,7 +137,11 @@ def freeze_builtin_defaults(backend, model, stage, *, project_thresholds=None):
     defaults = {
         key: to_record(prop["default"])
         for key, prop in properties.items()
-        if isinstance(prop, Mapping) and "default" in prop
+        if isinstance(prop, Mapping)
+        and "default" in prop
+        and not prop.get("readOnly")
+        and key not in valid_values
+        and prop.get("x-platform-role") != "modelVariant"
     }
     if stage.get("parent_stage") is None and project_thresholds:
         defaults.update(

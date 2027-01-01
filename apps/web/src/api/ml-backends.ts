@@ -1,7 +1,7 @@
 import { apiClient } from "./client";
 import type { MLBackendResponse } from "@/types";
 import type { OutputAttributeSchemaItem } from "./mlCapabilities";
-import type { MLBackendUnloadResponse } from "@yoao/api-types";
+import type { MLBackendUnloadResponse, TrackerOption } from "@yoao/api-types";
 import type { WorkbenchToolIconId } from "@/components/ui/WorkbenchToolIcon";
 
 export interface ProjectMLBackendItem {
@@ -193,6 +193,7 @@ export interface MLBackendCapability {
   warmup_endpoint?: boolean;
   models?: MLModelCapability[];
   ui_modes?: InferenceUiModeV1[];
+  tracker_options?: TrackerOption[];
   modalities?: string[];
   warnings?: CapabilityWarning[];
 }

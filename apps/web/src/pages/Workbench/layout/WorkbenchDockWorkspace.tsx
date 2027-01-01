@@ -52,7 +52,14 @@ import {
   WorkbenchLayoutSettings,
   type NamedPresetControls,
 } from "./WorkbenchLayoutSettings";
-import type { PanelId, WorkspaceContext, WorkspaceRect } from "./workbenchLayoutSnapshot";
+import {
+  isDetachedPluginPanelId,
+  parseDetachedPluginPanelId,
+  type PanelId,
+  type WorkspaceContext,
+  type WorkspacePanelId,
+  type WorkspaceRect,
+} from "./workbenchLayoutSnapshot";
 import {
   PERIPHERAL_PANELS,
   WORKBENCH_PANEL_REGISTRY,
@@ -80,7 +87,9 @@ export interface WorkbenchDockWorkspaceProps {
   context: WorkspaceContext;
   trackWorkbenchAvailable: boolean;
   pluginPanelAvailable?: boolean;
-  pluginPanelAvailabilityReady?: boolean;
+  availablePluginPanelKeys?: readonly string[];
+  renderDetachedPluginPanel?: (panelKey: string) => ReactNode;
+  resolveDetachedPluginTitle?: (panelKey: string) => string;
   legacy: Parameters<typeof migrateLegacyWorkspace>[0];
   commandsRef?: Ref<WorkbenchWorkspaceCommands>;
   onStateChange?: (state: WorkbenchWorkspaceState) => void;
@@ -95,11 +104,16 @@ export interface WorkbenchDockWorkspaceProps {
 
 type Executor = ReturnType<typeof createWorkbenchLayoutExecutor>;
 const SlotsContext = createContext<WorkbenchPanelSlots | null>(null);
+const DetachedPluginRenderContext = createContext<{
+  render?: (panelKey: string) => ReactNode;
+  resolveTitle?: (panelKey: string) => string;
+  availableKeys?: readonly string[];
+}>({});
 const PanelActionContext = createContext<{
-  hide: (id: PanelId) => void;
+  hide: (id: WorkspacePanelId) => void;
   hiddenPanels: readonly PanelId[];
   addPanel: (id: PanelId, target: PanelId) => void;
-  toggleFloat: (id: PanelId, floating: boolean) => void;
+  toggleFloat: (id: WorkspacePanelId, floating: boolean) => void;
   disabled: boolean;
   compact: boolean;
   context: WorkspaceContext;
@@ -125,6 +139,8 @@ function isPanelContentVisible(api: IDockviewPanelProps["api"] | undefined): boo
 
 function PanelContent({ api, containerApi }: IDockviewPanelProps) {
   const slots = useContext(SlotsContext)!;
+  const detachedRenderer = useContext(DetachedPluginRenderContext);
+  const detachedPanelKey = parseDetachedPluginPanelId(api.id);
   const layout = useWorkbench3DLayout();
   const setTarget = layout?.setTarget;
   const setPanelVisible = layout?.setPanelVisible;
@@ -171,17 +187,21 @@ function PanelContent({ api, containerApi }: IDockviewPanelProps) {
       aria-hidden={!visible}
     >
       <WorkbenchPanelVisibleContext.Provider value={visible}>
-        {hasBeenVisible ||
-        ![
-          "history",
-          "ai-task",
-          "video-tracker",
-          "video-chapters",
-          "track-workbench",
-          "plugin-panel",
-        ].includes(api.id)
-          ? slots[api.id as PanelId]
-          : null}
+        {detachedPanelKey
+          ? visible && detachedRenderer.availableKeys?.includes(detachedPanelKey)
+            ? detachedRenderer.render?.(detachedPanelKey)
+            : null
+          : hasBeenVisible ||
+              ![
+                "history",
+                "ai-task",
+                "video-tracker",
+                "video-chapters",
+                "track-workbench",
+                "plugin-panel",
+              ].includes(api.id)
+            ? slots[api.id as PanelId]
+            : null}
       </WorkbenchPanelVisibleContext.Provider>
     </div>
   );
@@ -191,11 +211,11 @@ const headerButtonClass =
   "inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground enabled:hover:bg-strong enabled:hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50";
 
 function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
-  const [id, setId] = useState(group.activePanel?.id as PanelId | undefined);
+  const [id, setId] = useState(group.activePanel?.id as WorkspacePanelId | undefined);
   const [isFloating, setIsFloating] = useState(() => group.api.location.type === "floating");
   useEffect(() => {
     const update = () => {
-      setId(group.activePanel?.id as PanelId | undefined);
+      setId(group.activePanel?.id as WorkspacePanelId | undefined);
       setIsFloating(group.api.location.type === "floating");
     };
     const subscriptions = [
@@ -206,17 +226,23 @@ function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
     return () => subscriptions.forEach((subscription) => subscription.dispose());
   }, [group]);
   const actions = useContext(PanelActionContext);
+  const detachedRenderer = useContext(DetachedPluginRenderContext);
   if (!id || id === "canvas" || group.id === "parking") return null;
-  const title = workbenchPanelTitle(id, actions.context);
+  const detachedKey = parseDetachedPluginPanelId(id);
+  const title = detachedKey
+    ? (detachedRenderer.resolveTitle?.(detachedKey) ?? "插件面板")
+    : workbenchPanelTitle(id, actions.context);
   const floatLabel = isFloating ? `重新停靠${title}` : `悬浮显示${title}`;
   const FloatIcon = isFloating ? Minimize2 : ExternalLink;
-  const items = actions.hiddenPanels
-    .filter((panelId) => !isFloating || panelId !== "camera-view")
-    .map((panelId) => ({
-      id: panelId,
-      label: workbenchPanelTitle(panelId, actions.context),
-      onSelect: () => actions.addPanel(panelId, id),
-    }));
+  const items = detachedKey
+    ? []
+    : actions.hiddenPanels
+        .filter((panelId) => !isFloating || panelId !== "camera-view")
+        .map((panelId) => ({
+          id: panelId,
+          label: workbenchPanelTitle(panelId, actions.context),
+          onSelect: () => actions.addPanel(panelId, id as PanelId),
+        }));
   return (
     <div
       className="flex h-(--sc-ctrl-h-sm) items-center gap-0.5 pe-1"
@@ -262,10 +288,14 @@ function PanelHeaderActions({ group }: IDockviewHeaderActionsProps) {
 }
 
 function PanelTab({ api }: IDockviewPanelHeaderProps) {
-  const id = api.id as PanelId;
+  const id = api.id as WorkspacePanelId;
   const { hide, disabled, context } = useContext(PanelActionContext);
-  const title = workbenchPanelTitle(id, context);
-  const canHide = WORKBENCH_PANEL_REGISTRY[id].capabilities.hide;
+  const detachedRenderer = useContext(DetachedPluginRenderContext);
+  const detachedKey = parseDetachedPluginPanelId(id);
+  const title = detachedKey
+    ? (detachedRenderer.resolveTitle?.(detachedKey) ?? "插件面板")
+    : workbenchPanelTitle(id, context);
+  const canHide = detachedKey ? true : WORKBENCH_PANEL_REGISTRY[id as PanelId].capabilities.hide;
   return (
     <div
       className={styles.panelTab}
@@ -342,9 +372,19 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const legacyAccount = useRef(userId);
   const compact = useMediaQuery("(max-width: 1024px)");
   const pluginPanelAvailable = Boolean(
-    props.pluginPanelAvailabilityReady !== false &&
-    props.pluginPanelAvailable &&
-    panelSupportsContext("plugin-panel", context),
+    props.pluginPanelAvailable && panelSupportsContext("plugin-panel", context),
+  );
+  const syncPluginAvailability = useCallback(
+    (engine: Executor) => {
+      if (props.availablePluginPanelKeys) {
+        engine.syncAvailablePluginPanelKeys(
+          panelSupportsContext("plugin-panel", context) ? props.availablePluginPanelKeys : [],
+        );
+      } else {
+        engine.setPluginPanelAvailable(pluginPanelAvailable);
+      }
+    },
+    [context, pluginPanelAvailable, props.availablePluginPanelKeys],
   );
   const supportsPanel = useCallback(
     (id: PanelId) =>
@@ -430,22 +470,30 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     [dropOverlays],
   );
   const executor = useRef<Executor | null>(null);
-  const latest = useRef({ owner, compact, onStateChange: props.onStateChange });
-  latest.current = { owner, compact, onStateChange: props.onStateChange };
+  const latest = useRef({
+    owner,
+    compact,
+    onStateChange: props.onStateChange,
+  });
+  latest.current = {
+    owner,
+    compact,
+    onStateChange: props.onStateChange,
+  };
   const [view, setView] = useState(EMPTY_STATE);
   const [activePreset, setActivePreset] = useState<ActiveWorkspacePreset>("custom");
   const published = useRef(EMPTY_STATE);
   const [visiblePanels, setVisiblePanels] = useState<PanelId[]>([...PERIPHERAL_PANELS]);
-  const [floatPreviewPanelId, setFloatPreviewPanelId] = useState<PanelId | null>(null);
+  const [floatPreviewPanelId, setFloatPreviewPanelId] = useState<WorkspacePanelId | null>(null);
   const floatPreviewElRef = useRef<HTMLDivElement | null>(null);
   const floatDragSourceRef = useRef<{
-    panelId: PanelId;
+    panelId: WorkspacePanelId;
     size?: { width: number; height: number };
     hostRect: DOMRect;
     canvasRect: DOMRect;
     workspaceBounds: { width: number; height: number };
   } | null>(null);
-  const floatPreviewRef = useRef<{ panelId: PanelId; rect: WorkspaceRect } | null>(null);
+  const floatPreviewRef = useRef<{ panelId: WorkspacePanelId; rect: WorkspaceRect } | null>(null);
   const restoring = useRef(false);
   const pointerDown = useRef(false);
   const interaction = useRef(false);
@@ -453,61 +501,66 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
   const undo = useRef<string | number | null>(null);
   const hydration = useRef<{ api: DockviewApi; session: string; revision: number } | null>(null);
 
-  const publish = useCallback(() => {
-    const engine = executor.current;
-    if (!api || !engine) return;
-    engine.syncConstraints();
-    setActivePreset(
-      engine.isCanvasMaximized() ? "focus" : getActiveWorkspacePreset(engine.capture(), context),
-    );
-    const opened = PERIPHERAL_PANELS.filter((id) => engine.isVisible(id));
-    const canvasRect = api.getPanel("canvas")?.group.element.getBoundingClientRect();
-    const rightDockInset =
-      canvasRect && canvasRect.width > 0 && typeof window !== "undefined"
-        ? Math.max(0, Math.round(window.innerWidth - canvasRect.right))
-        : undefined;
-    const next = {
-      sides: engine.getSides(),
-      taskQueueVisible: opened.includes("task-queue"),
-      inspectorVisible: opened.includes("inspector"),
-      aiTaskVisible: opened.includes("ai-task"),
-      videoTrackerVisible: opened.includes("video-tracker"),
-      videoTrackerContentVisible: isPanelContentVisible(api.getPanel("video-tracker")?.api),
-      pluginPanelVisible: opened.includes("plugin-panel"),
-      triViewVisible: opened.includes("tri-view"),
-      cameraViewVisible: opened.includes("camera-view"),
-      cameraPresentation: engine.getCameraPresentation(),
-      cameraDisplayState: engine.getCameraDisplayState(),
-      canvasMaximized: engine.isCanvasMaximized(),
-      taskQueueWidth: api.getPanel("task-queue")?.api.width ?? 220,
-      inspectorWidth: api.getPanel("inspector")?.api.width ?? 260,
-      rightDockInset,
-      disabled: latest.current.owner.readOnly,
-    };
-    if (JSON.stringify(published.current) !== JSON.stringify(next)) {
-      published.current = next;
-      setView(next);
-      latest.current.onStateChange?.(next);
-    }
-    setVisiblePanels((previous) => (previous.join() === opened.join() ? previous : opened));
-  }, [api, context]);
+  const publish = useCallback(
+    (save = false) => {
+      const engine = executor.current;
+      if (!api || !engine) return;
+      engine.syncConstraints();
+      const snapshot = save || !engine.isCanvasMaximized() ? engine.capture() : undefined;
+      setActivePreset(snapshot ? getActiveWorkspacePreset(snapshot, context) : "focus");
+      const opened = PERIPHERAL_PANELS.filter((id) => engine.isVisible(id));
+      const canvasRect = api.getPanel("canvas")?.group.element.getBoundingClientRect();
+      const rightDockInset =
+        canvasRect && canvasRect.width > 0 && typeof window !== "undefined"
+          ? Math.max(0, Math.round(window.innerWidth - canvasRect.right))
+          : undefined;
+      const next = {
+        sides: engine.getSides(),
+        taskQueueVisible: opened.includes("task-queue"),
+        inspectorVisible: opened.includes("inspector"),
+        aiTaskVisible: opened.includes("ai-task"),
+        videoTrackerVisible: opened.includes("video-tracker"),
+        videoTrackerContentVisible: isPanelContentVisible(api.getPanel("video-tracker")?.api),
+        pluginPanelVisible: opened.includes("plugin-panel"),
+        pluginLayout: {
+          userId,
+          context,
+          compact: engine.isCompact(),
+          detachedPanelKeys: engine.listDetachedPluginPanelKeys(),
+          pluginHost: engine.getPluginHostState(),
+        },
+        triViewVisible: opened.includes("tri-view"),
+        cameraViewVisible: opened.includes("camera-view"),
+        cameraPresentation: engine.getCameraPresentation(),
+        cameraDisplayState: engine.getCameraDisplayState(),
+        canvasMaximized: engine.isCanvasMaximized(),
+        taskQueueWidth: api.getPanel("task-queue")?.api.width ?? 220,
+        inspectorWidth: api.getPanel("inspector")?.api.width ?? 260,
+        rightDockInset,
+        disabled: latest.current.owner.readOnly,
+      };
+      if (JSON.stringify(published.current) !== JSON.stringify(next)) {
+        published.current = next;
+        setView(next);
+        latest.current.onStateChange?.(next);
+      }
+      setVisiblePanels((previous) => (previous.join() === opened.join() ? previous : opened));
+      return snapshot;
+    },
+    [api, context, userId],
+  );
 
   const persist = useCallback(() => {
     if (pendingFrame.current !== null) cancelAnimationFrame(pendingFrame.current);
     pendingFrame.current = requestAnimationFrame(() => {
       pendingFrame.current = null;
-      if (restoring.current || !executor.current) return;
-      publish();
-      if (
-        !interaction.current ||
-        pointerDown.current ||
-        executor.current.isCompact() ||
-        latest.current.owner.readOnly
-      )
-        return;
-      interaction.current = false;
+      if (restoring.current || pointerDown.current || !executor.current) return;
       try {
-        latest.current.owner.save(executor.current.capture());
+        const save =
+          interaction.current && !executor.current.isCompact() && !latest.current.owner.readOnly;
+        interaction.current = false;
+        const snapshot = publish(save);
+        if (save && snapshot) latest.current.owner.save(snapshot);
       } catch {
         latest.current.owner.failRestore();
       }
@@ -521,8 +574,8 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       restoring.current = true;
       try {
         action(engine);
-        publish();
-        if (!engine.isCompact()) latest.current.owner.save(engine.capture());
+        const snapshot = publish(true);
+        if (snapshot && !engine.isCompact()) latest.current.owner.save(snapshot);
       } catch {
         latest.current.owner.failRestore();
       } finally {
@@ -558,8 +611,23 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         if (supportsPanel(id))
           run((engine) => (engine.isVisible(id) ? engine.hide(id) : engine.show(id)), true);
       },
+      detachPluginPanel: (panelKey, mode) =>
+        run((engine) => engine.detachPluginPanel(panelKey, mode)),
+      redockPluginPanel: (panelKey) => run((engine) => engine.redockPluginPanel(panelKey), true),
+      focusPluginPanel: (panelKey) => {
+        const engine = executor.current;
+        if (!engine) return false;
+        return engine.focusPluginPanel(panelKey);
+      },
+      setPluginHostState: (state) => {
+        const engine = executor.current;
+        if (!engine) return;
+        engine.setPluginHostState(state);
+        const snapshot = publish(true);
+        if (snapshot && !latest.current.owner.readOnly) latest.current.owner.save(snapshot);
+      },
     }),
-    [supportsPanel, run],
+    [supportsPanel, publish, run],
   );
   useImperativeHandle(commandsRef, () => commands, [commands]);
 
@@ -678,11 +746,14 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       hydration.current = { api, session, revision: owner.restoreRevision };
       const workspaceWidth = bounds().width;
       for (const panel of api.panels) {
-        const spec = WORKBENCH_PANEL_REGISTRY[panel.id as PanelId];
-        panel.api.setTitle(workbenchPanelTitle(panel.id as PanelId, context));
+        const specId: PanelId = isDetachedPluginPanelId(panel.id)
+          ? "plugin-panel"
+          : (panel.id as PanelId);
+        const spec = WORKBENCH_PANEL_REGISTRY[specId];
+        panel.api.setTitle(workbenchPanelTitle(panel.id as WorkspacePanelId, context));
         panel.api.setRenderer(spec.renderer);
         panel.api.setConstraints({
-          minimumWidth: panelMinimumWidth(panel.id as PanelId, workspaceWidth),
+          minimumWidth: panelMinimumWidth(specId, workspaceWidth),
           minimumHeight: spec.minHeight,
         });
       }
@@ -702,7 +773,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
         if (!availablePanels.includes(id) && api.getPanel(id)?.group.id !== "parking")
           engine.hide(id);
       }
-      engine.setPluginPanelAvailable(pluginPanelAvailable);
+      syncPluginAvailability(engine);
       if (maximizeAfterHydration) {
         engine.syncConstraints();
         engine.toggleCanvasMaximized();
@@ -723,8 +794,8 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     context,
     dismissUndo,
     owner,
-    pluginPanelAvailable,
     publish,
+    syncPluginAvailability,
     userId,
   ]);
 
@@ -733,14 +804,14 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     if (!api || !engine || !layoutInitialized) return;
     restoring.current = true;
     try {
-      engine.setPluginPanelAvailable(pluginPanelAvailable);
+      syncPluginAvailability(engine);
       publish();
     } catch {
       failLayoutRestore();
     } finally {
       restoring.current = false;
     }
-  }, [api, layoutInitialized, failLayoutRestore, pluginPanelAvailable, publish]);
+  }, [api, layoutInitialized, failLayoutRestore, publish, syncPluginAvailability]);
 
   useLayoutEffect(() => {
     const engine = executor.current;
@@ -807,6 +878,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       if (
         blocked() ||
         (source && source.viewId !== api.id) ||
+        (source?.panelId && !api.getPanel(source.panelId)) ||
         source?.panelId === "canvas" ||
         source?.groupId === "canvas" ||
         target?.id === "parking" ||
@@ -828,7 +900,9 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       if (element.style.width !== nextWidth) element.style.width = nextWidth;
       if (element.style.height !== nextHeight) element.style.height = nextHeight;
     };
-    const updateFloatPreview = (next: { panelId: PanelId; rect: WorkspaceRect } | null) => {
+    const updateFloatPreview = (
+      next: { panelId: WorkspacePanelId; rect: WorkspaceRect } | null,
+    ) => {
       const previous = floatPreviewRef.current;
       if (
         previous === next ||
@@ -851,14 +925,15 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       }
     };
     const recordFloatDragSource = (
-      panelId: PanelId,
+      panelId: WorkspacePanelId,
       group: {
         api: { location: { type: string }; width: number; height: number };
         panels: unknown[];
         element: HTMLElement;
       },
     ) => {
-      const spec = WORKBENCH_PANEL_REGISTRY[panelId];
+      const spec =
+        WORKBENCH_PANEL_REGISTRY[isDetachedPluginPanelId(panelId) ? "plugin-panel" : panelId];
       if (!spec.capabilities.float && panelId !== "camera-view") {
         floatDragSourceRef.current = null;
         return;
@@ -928,7 +1003,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           return;
         }
         armOverlayPassthrough(event.nativeEvent);
-        recordFloatDragSource(event.panel.id as PanelId, event.panel.group);
+        recordFloatDragSource(event.panel.id as WorkspacePanelId, event.panel.group);
       }),
       api.onWillDragGroup((event) => {
         if (blocked() || event.group.id === "canvas" || event.group.id === "parking") {
@@ -936,7 +1011,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
           return;
         }
         armOverlayPassthrough(event.nativeEvent);
-        const activeId = event.group.activePanel?.id as PanelId | undefined;
+        const activeId = event.group.activePanel?.id as WorkspacePanelId | undefined;
         if (activeId && event.group.panels.length === 1) {
           recordFloatDragSource(activeId, event.group);
         } else {
@@ -1022,7 +1097,7 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
     const release = (event?: Event) => {
       if (event?.type === "drop") {
         const preview = floatPreviewRef.current;
-        if (preview && !blocked()) {
+        if (preview && !blocked() && api.getPanel(preview.panelId)) {
           event.preventDefault();
           event.stopPropagation();
           clearDragState();
@@ -1287,147 +1362,155 @@ export function WorkbenchDockWorkspace(props: WorkbenchDockWorkspaceProps) {
       }}
     >
       <SlotsContext.Provider value={slots}>
-        <PanelActionContext.Provider
+        <DetachedPluginRenderContext.Provider
           value={{
-            hide: commands.hide,
-            hiddenPanels,
-            addPanel: (id, target) => {
-              if (compact) commands.show(id);
-              else run((engine) => engine.tab(id, target));
-            },
-            toggleFloat: (id, floating) => {
-              if (id === "camera-view") commands.setCameraPresentation("floating");
-              else run((engine) => (floating ? engine.redock(id) : engine.float(id)));
-            },
-            disabled: owner.readOnly,
-            compact,
-            context,
+            render: props.renderDetachedPluginPanel,
+            resolveTitle: props.resolveDetachedPluginTitle,
+            availableKeys: props.availablePluginPanelKeys,
           }}
         >
-          {renderTopbar(
-            menu,
-            view,
-            <WorkbenchLayoutSettings
-              items={layoutItems}
-              activePreset={activePreset}
-              namedPresets={namedPresetControls}
-            />,
-          )}
-          {(owner.error || owner.readOnlyReason) && (
-            <div
-              role={owner.error ? "alert" : "status"}
-              className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-px text-sm text-muted-foreground"
-            >
-              <span>
-                {owner.error ? (
-                  <CopyableError message={owner.error} />
-                ) : owner.readOnlyReason === "newer-schema" ? (
-                  "此布局来自新版，当前使用只读标准布局。"
-                ) : (
-                  "保存的布局无法恢复。"
-                )}
-              </span>
-              {!owner.error && owner.readOnlyReason !== "newer-schema" && !compact && (
-                <button
-                  type="button"
-                  onClick={reset}
-                  className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center rounded-sm px-(--sc-ctrl-px-xs) text-xs leading-none text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  重置为标准布局
-                </button>
-              )}
-            </div>
-          )}
-          <div
-            ref={host}
-            className={cn(
-              "min-h-0 min-w-0 flex-1 overflow-clip",
-              styles.workspace,
-              owner.readOnly && styles.locked,
-              compact && styles.compact,
-            )}
-            data-workbench-workspace
-            data-shared-3d={context.endsWith(":3d")}
-            data-compact={compact}
-            onPointerDownCapture={(event) => {
-              if ((event.target as HTMLElement).closest("[data-multimodal-canvas-dock]")) return;
-              if (
-                (event.target as HTMLElement).closest(
-                  '.dv-tab, .dv-tabs-and-actions-container, .dv-sash, [class*="dv-resize-handle-"]',
-                )
-              ) {
-                pointerDown.current = true;
-                interaction.current = true;
-              }
-            }}
-            onKeyDown={(event) => {
-              if ((event.target as HTMLElement).closest("[data-multimodal-canvas-dock]")) return;
-              if (
-                (event.target as HTMLElement).closest(
-                  "[data-workbench-tool-menu], [data-workbench-tool-menu-trigger]",
-                )
-              )
-                return;
-              if (
-                (event.target as HTMLElement).closest(
-                  '[role="tab"], [role="menu"], [role="menuitem"], [data-workbench-layout-control]',
-                )
-              ) {
-                interaction.current = true;
-                persist();
-                event.stopPropagation();
-              }
-            }}
-            onDoubleClick={(event) => {
-              if (!(event.target as HTMLElement).closest("[data-workbench-canvas]"))
-                event.stopPropagation();
+          <PanelActionContext.Provider
+            value={{
+              hide: commands.hide,
+              hiddenPanels,
+              addPanel: (id, target) => {
+                if (compact) commands.show(id);
+                else run((engine) => engine.tab(id, target));
+              },
+              toggleFloat: (id, floating) => {
+                if (id === "camera-view") commands.setCameraPresentation("floating");
+                else run((engine) => (floating ? engine.redock(id) : engine.float(id)));
+              },
+              disabled: owner.readOnly,
+              compact,
+              context,
             }}
           >
-            {context.endsWith(":3d") && (
-              <div
-                ref={setRenderSurface}
-                className={styles.renderSurface}
-                aria-hidden="true"
-                data-workbench-render-surface
-              />
+            {renderTopbar(
+              menu,
+              view,
+              <WorkbenchLayoutSettings
+                items={layoutItems}
+                activePreset={activePreset}
+                namedPresets={namedPresetControls}
+              />,
             )}
-            <DockviewReact
-              components={components}
-              defaultTabComponent={PanelTab}
-              rightHeaderActionsComponent={PanelHeaderActions}
-              theme={theme}
-              onReady={(event) => setApi(event.api)}
-              floatingGroupBounds="boundedWithinViewport"
-              floatingGroupDragHandle="tabbar"
-              dndEdges={dropOverlays.edge}
-              dropOverlayModel={dropOverlayModel}
-            />
-            {floatPreviewPanelId && (
+            {(owner.error || owner.readOnlyReason) && (
               <div
-                ref={(node) => {
-                  floatPreviewElRef.current = node;
-                  const current = floatPreviewRef.current;
-                  if (node && current) {
-                    node.style.transform = `translate3d(${current.rect.left}px, ${current.rect.top}px, 0)`;
-                    node.style.width = `${current.rect.width}px`;
-                    node.style.height = `${current.rect.height}px`;
-                  }
-                }}
-                data-workbench-float-preview
-                data-panel-id={floatPreviewPanelId}
-                className={styles.floatDropPreview}
-                aria-hidden="true"
+                role={owner.error ? "alert" : "status"}
+                className="flex min-h-(--sc-ctrl-h-sm) shrink-0 items-center justify-between gap-2 border-b border-border bg-muted px-3 py-px text-sm text-muted-foreground"
               >
-                <div className={styles.floatDropPreviewHeader}>
-                  <Icon name="pictureInPicture2" size={14} />
-                  <span className={styles.floatDropPreviewTitle}>
-                    松开悬浮显示「{workbenchPanelTitle(floatPreviewPanelId, context)}」
-                  </span>
-                </div>
+                <span>
+                  {owner.error ? (
+                    <CopyableError message={owner.error} />
+                  ) : owner.readOnlyReason === "newer-schema" ? (
+                    "此布局来自新版，当前使用只读标准布局。"
+                  ) : (
+                    "保存的布局无法恢复。"
+                  )}
+                </span>
+                {!owner.error && owner.readOnlyReason !== "newer-schema" && !compact && (
+                  <button
+                    type="button"
+                    onClick={reset}
+                    className="inline-flex h-(--sc-ctrl-h-xs) shrink-0 items-center rounded-sm px-(--sc-ctrl-px-xs) text-xs leading-none text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    重置为标准布局
+                  </button>
+                )}
               </div>
             )}
-          </div>
-        </PanelActionContext.Provider>
+            <div
+              ref={host}
+              className={cn(
+                "min-h-0 min-w-0 flex-1 overflow-clip",
+                styles.workspace,
+                owner.readOnly && styles.locked,
+                compact && styles.compact,
+              )}
+              data-workbench-workspace
+              data-shared-3d={context.endsWith(":3d")}
+              data-compact={compact}
+              onPointerDownCapture={(event) => {
+                if ((event.target as HTMLElement).closest("[data-multimodal-canvas-dock]")) return;
+                if (
+                  (event.target as HTMLElement).closest(
+                    '.dv-tab, .dv-tabs-and-actions-container, .dv-sash, [class*="dv-resize-handle-"]',
+                  )
+                ) {
+                  pointerDown.current = true;
+                  interaction.current = true;
+                }
+              }}
+              onKeyDown={(event) => {
+                if ((event.target as HTMLElement).closest("[data-multimodal-canvas-dock]")) return;
+                if (
+                  (event.target as HTMLElement).closest(
+                    "[data-workbench-tool-menu], [data-workbench-tool-menu-trigger]",
+                  )
+                )
+                  return;
+                if (
+                  (event.target as HTMLElement).closest(
+                    '[role="tab"], [role="menu"], [role="menuitem"], [data-workbench-layout-control]',
+                  )
+                ) {
+                  interaction.current = true;
+                  persist();
+                  event.stopPropagation();
+                }
+              }}
+              onDoubleClick={(event) => {
+                if (!(event.target as HTMLElement).closest("[data-workbench-canvas]"))
+                  event.stopPropagation();
+              }}
+            >
+              {context.endsWith(":3d") && (
+                <div
+                  ref={setRenderSurface}
+                  className={styles.renderSurface}
+                  aria-hidden="true"
+                  data-workbench-render-surface
+                />
+              )}
+              <DockviewReact
+                components={components}
+                defaultTabComponent={PanelTab}
+                rightHeaderActionsComponent={PanelHeaderActions}
+                theme={theme}
+                onReady={(event) => setApi(event.api)}
+                floatingGroupBounds="boundedWithinViewport"
+                floatingGroupDragHandle="tabbar"
+                dndEdges={dropOverlays.edge}
+                dropOverlayModel={dropOverlayModel}
+              />
+              {floatPreviewPanelId && (
+                <div
+                  ref={(node) => {
+                    floatPreviewElRef.current = node;
+                    const current = floatPreviewRef.current;
+                    if (node && current) {
+                      node.style.transform = `translate3d(${current.rect.left}px, ${current.rect.top}px, 0)`;
+                      node.style.width = `${current.rect.width}px`;
+                      node.style.height = `${current.rect.height}px`;
+                    }
+                  }}
+                  data-workbench-float-preview
+                  data-panel-id={floatPreviewPanelId}
+                  className={styles.floatDropPreview}
+                  aria-hidden="true"
+                >
+                  <div className={styles.floatDropPreviewHeader}>
+                    <Icon name="pictureInPicture2" size={14} />
+                    <span className={styles.floatDropPreviewTitle}>
+                      松开悬浮显示「{workbenchPanelTitle(floatPreviewPanelId, context)}」
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </PanelActionContext.Provider>
+        </DetachedPluginRenderContext.Provider>
       </SlotsContext.Provider>
     </Workbench3DLayoutContext.Provider>
   );

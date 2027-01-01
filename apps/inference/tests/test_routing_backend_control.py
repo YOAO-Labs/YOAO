@@ -256,6 +256,7 @@ async def test_status_rejects_a_different_frozen_incarnation():
     ("url", "method", "accepted"),
     [
         ("https://backend.example.test/base%20path/setup", "GET", True),
+        ("https://other.example.test/base%20path/setup", "GET", False),
         ("https://backend.example.test/setup", "GET", False),
         ("https://backend.example.test/base%20path/setup?extra=1", "GET", False),
         ("https://backend.example.test/base%20path/setup", "POST", False),

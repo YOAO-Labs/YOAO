@@ -156,7 +156,12 @@ class UploadBodyLimitMiddleware:
         is_plugin_ui_rpc = (
             path.startswith("/api/v1/projects/")
             and "/plugins/" in path
-            and ("/rpc/" in path or "/proposals/" in path)
+            and (
+                "/rpc/" in path
+                or "/proposals/" in path
+                or "/image-analysis/" in path
+                or path.endswith("/summary")
+            )
         )
         is_avatar = path == "/api/v1/auth/me/avatar"
         if is_mask and headers.get(b"content-encoding", b"").lower() not in {

@@ -16,6 +16,26 @@ const address = `https://${privateValue}.invalid/image?key=private`;
 const hash = "a".repeat(64);
 const stamp = "2026-09-24T02:12:37Z";
 const denied = new HttpFailure(403, "无权查看");
+const workbenchPath = "/workbench-plugins/installations";
+const workbench = {
+  installation_id: installation,
+  plugin_id: "acme.counter",
+  version: "1.2.3",
+  display_name: "计数面板",
+  publisher: "面板团队",
+  source_tier: "third_party",
+  status: "active",
+  revision: 3,
+  manifest_json: { protocol_version: "yoao-workbench/v1", ui: { privateValue } },
+  manifest_sha256: hash,
+  bundle_sha256: hash,
+  publisher_verified: false,
+  install_target: "web",
+  install_source: "offline_bundle",
+  permissions_json: { privateValue },
+  icon_url: address,
+  project_bindings: [{ installation_id: installation, project_id: project, enabled: true }],
+};
 
 function reader(data) {
   return async (path, body) => {
@@ -313,6 +333,7 @@ test("按需读取快照和个人偏好，区分未缓存、个人主题与平�
 });
 
 const emptyEnabled = {
+  [workbenchPath]: { installations: [] },
   "/plugins/catalog": { cached: false, items: [] },
   "/plugins/custom-catalog": [],
   "/plugins/catalog-status": [],
@@ -341,6 +362,7 @@ test("已启用按账号与平台合并，绑定不代表平台启用；搜索�
   const route = await marketRoute("已启用", manager);
   const data = {
     ...catalog,
+    [workbenchPath]: { installations: [] },
     "/auth/me/preferences": {
       ui: {
         active_theme_plugin: "yoao.theme.github",
@@ -506,6 +528,7 @@ const manageable = {
   secret: privateValue,
 };
 const manageableData = {
+  [workbenchPath]: { installations: [] },
   "/plugins/instances": [
     manageable,
     { ...builtin, execution_mode: "builtin" },
@@ -542,7 +565,7 @@ const projects = {
   ],
 };
 
-test("可管理实例仅用脱敏列表，管理角色和版本按每层入口重验", async () => {
+test("可管理实例不暴露敏感字段，管理角色和版本按每层入口重验", async () => {
   for (const actor of [member, viewer]) {
     const market = await load(plugins(), {}, actor);
     assert.ok(!market.items.some((i) => i.id === "插件实例"));
@@ -562,10 +585,17 @@ test("可管理实例仅用脱敏列表，管理角色和版本按每层入口�
   await forbidden(filter, viewer);
   await forbidden(item.link, member);
   await assert.rejects(
-    load(route, { "/plugins/instances": [{ ...manageable, instance_id: address }] }, manager),
+    load(
+      route,
+      { ...manageableData, "/plugins/instances": [{ ...manageable, instance_id: address }] },
+      manager,
+    ),
     /ID 无效/,
   );
-  await assert.rejects(load(route, { "/plugins/instances": denied }, manager), (e) => e === denied);
+  await assert.rejects(
+    load(route, { ...manageableData, "/plugins/instances": denied }, manager),
+    (e) => e === denied,
+  );
 });
 
 test("按推理插件查项目时保留查询范围，项目面板需要当前项目权限且只读声明", async () => {
@@ -608,14 +638,23 @@ test("按推理插件查项目时保留查询范围，项目面板需要当前�
     ],
     icon_url: address,
   };
+  const sandbox = {
+    ...panel,
+    extension_point: "workbench",
+    installation_id: other,
+    renderer: "webview",
+    rpc_methods: undefined,
+    sandbox: { script_url: address, privateValue },
+  };
   const view = await load(
     panels,
-    { [`/projects/${project}/plugin-ui/panels`]: { panels: [panel] } },
+    { [`/projects/${project}/plugin-ui/panels`]: { panels: [panel, sandbox] } },
     manager,
     access,
   );
   assert.equal(field(row(view, `${installation}:counter`), "超时（毫秒）"), "750");
   assert.equal(field(row(view, `${installation}:counter`), "提案方法"), "propose");
+  assert.equal(field(row(view, `${other}:counter`), "扩展点"), "工作台插件");
   assert.deepEqual(row(view, "project").link, { kind: "project", projectId: project });
   for (const a of [undefined, { ...access, projectId: other }, { ...access, capabilities: [] }])
     await assert.rejects(load(panels, {}, manager, a), (e) => e.status === 403);
@@ -678,6 +717,7 @@ const installed = {
   },
 };
 const adminData = {
+  [workbenchPath]: { installations: [workbench] },
   [adminPath]: [installed],
   "/admin/trainer-plugins?include_retired=true": [
     {
@@ -723,7 +763,7 @@ const adminData = {
   },
 };
 
-test("市场按首条匹配状态判断，平台保留全部版本；只有超级管理员可用活跃实例补充", async () => {
+test("市场按首条匹配状态判断，平台保留全部版本；仅超级管理员可读取后端运行实例补充状态", async () => {
   const route = await marketRoute("已启用", root);
   const data = {
     ...emptyEnabled,
@@ -810,12 +850,138 @@ test("市场按首条匹配状态判断，平台保留全部版本；只有超�
   );
 });
 
-test("超级管理员四类治理表按运行方式、状态、协议搜索，旧列表和旧详情不能绕过角色", async () => {
+test("工作台插件区分目录来源、个人预设和实际安装，按角色读取实例并按插件统计启用数", async () => {
+  const source = {
+    ...custom,
+    extension_point: "workbench",
+    catalog_id: "custom.counter",
+    manifest_plugin_id: workbench.plugin_id,
+    runtime_format_id: null,
+    display_name: "计数插件来源",
+  };
+  const data = {
+    ...catalog,
+    "/plugins/custom-catalog": [source],
+    "/plugins/catalog-status": [],
+    "/auth/me/preferences": {
+      ui: { installed_frontend_plugins: [source.catalog_id, "yoao.preset.shortcuts-cvat"] },
+    },
+    "/notification-channels": { items: [] },
+  };
+  const directory = await marketRoute("插件目录");
+  const publicPage = await load(directory, data, member);
+  const category = choice(publicPage, "工作台插件");
+  const sources = await load(category, data, member);
+  assert.equal(sources.total, 1);
+  const preview = row(sources, "custom:workbench:custom.counter");
+  assert.equal(preview.values.state, "未返回平台状态");
+  assert.ok(!(await load(preview.link, data, member)).items.some((item) => item.link));
+  const enabled = await marketRoute("已启用");
+  const personal = await load(enabled, data, member);
+  assert.deepEqual(
+    personal.items.map((item) => item.id),
+    ["official:workbench_preset:yoao.preset.shortcuts-cvat"],
+  );
+
+  const installed = { [workbenchPath]: { installations: [workbench] } };
+  const page = await load(category, { ...data, ...installed }, manager);
+  assert.equal(page.total, 2);
+  assert.equal(row(page, `workbench:${installation}`).values.state, "已启用");
+  const lookup = row(await load(preview.link, data, manager), "installations").link;
+  const matches = await load(lookup, installed, manager);
+  assert.equal(row(matches, `workbench:${installation}`).values.mode, "工作台沙箱");
+  await forbidden(lookup, member);
+  const status = {
+    ...detector,
+    extension_point: "workbench",
+    plugin_id: workbench.plugin_id,
+    status: "active",
+  };
+  const published = { ...data, "/plugins/catalog-status": [status] };
+  const active = await load(enabled, published, viewer);
+  assert.equal(row(active, preview.id).values.reason, "平台已启用");
+  const managerPage = await load(enabled, { ...published, ...installed }, manager);
+  assert.equal(managerPage.total, 2);
+  assert.equal(row(managerPage, `workbench:${installation}`).values.reason, "实例已启用");
+  const disabled = await load(
+    enabled,
+    { ...data, [workbenchPath]: { installations: [{ ...workbench, status: "disabled" }] } },
+    manager,
+  );
+  assert.deepEqual(
+    disabled.items.map((item) => item.id),
+    ["official:workbench_preset:yoao.preset.shortcuts-cvat"],
+  );
+  const partial = await load(enabled, { ...data, [workbenchPath]: denied }, manager);
+  assert.equal(partial.total, null);
+  assert.match(partial.summary, /工作台插件实例无查看权限/);
+});
+
+test("工作台安装按 UUID 读取，绑定归属及详情身份必须一致，不提供启动或推理操作", async () => {
+  const route = await instanceRoute("可管理插件实例");
+  const projection = {
+    ...manageable,
+    extension_point: "workbench",
+    plugin_id: workbench.plugin_id,
+  };
+  const data = {
+    "/plugins/instances": [projection],
+    [workbenchPath]: { installations: [workbench] },
+  };
+  const page = await load(route, data, manager);
+  assert.equal(page.total, 1);
+  const item = row(page, `workbench:${installation}`);
+  assert.equal(field(item, "项目 ID"), project);
+  assert.equal(field(item, "绑定已启用"), "是");
+  assert.ok(!item.facts.some((fact) => fact.label === "允许启动"));
+  await forbidden(item.link, viewer);
+  const key = `${workbenchPath}/${installation}`;
+  const detail = await load(item.link, { [key]: workbench }, manager);
+  assert.ok(!detail.items.some((entry) => entry.link));
+  assert.equal(field(row(detail, "gate"), "发布方已验证"), "否");
+  await assert.rejects(
+    load(item.link, { [key]: { ...workbench, plugin_id: "other" } }, manager),
+    /实例详情/,
+  );
+  const restricted = await load(
+    route,
+    {
+      "/plugins/instances": [{ ...projection, instance_id: projection.plugin_id }],
+      [workbenchPath]: denied,
+    },
+    manager,
+  );
+  assert.equal(restricted.total, null);
+  assert.equal(row(restricted, `workbench:${projection.plugin_id}`).link, undefined);
+  const filtered = choice(page, "工作台插件");
+  for (const invalid of [
+    { installation_id: address },
+    { project_bindings: [{ installation_id: other, project_id: project, enabled: true }] },
+    { status: "prepared" },
+  ]) {
+    await assert.rejects(
+      load(
+        filtered,
+        { [workbenchPath]: { installations: [{ ...workbench, ...invalid }] } },
+        manager,
+      ),
+      /ID 无效|格式/,
+    );
+  }
+  await assert.rejects(load(filtered, { [workbenchPath]: denied }, manager), (e) => e === denied);
+});
+
+test("超级管理员治理表按运行方式、状态、协议搜索，旧列表和旧详情不能绕过角色", async () => {
   const route = await instanceRoute("平台实例治理", root);
   const page = await load(route, adminData, root);
   assert.deepEqual(
     page.items.map((i) => i.id),
-    [`inference:${installation}`, "trainer:train", "notification_channel:ding"],
+    [
+      `inference:${installation}`,
+      "trainer:train",
+      "notification_channel:ding",
+      `workbench:${installation}`,
+    ],
   );
   assert.match(row(page, "notification_channel:ding").values.gate, /连续鉴权失败 2 次/);
   assert.equal(field(row(page, "trainer:train"), "架构数"), "1");

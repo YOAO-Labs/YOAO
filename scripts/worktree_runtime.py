@@ -253,6 +253,11 @@ def parse_arguments(argv: list[str]):
         help="启动普通、维护及 Jobs 恢复 worker 与精简 Beat（不含 GPU 或完整定时任务）",
     )
     parser.add_argument(
+        "--with-inference",
+        action="store_true",
+        help="手动验收时启动独立推理服务与模型健康检查，不创建场景或账号（up --mode e2e --with-worker）",
+    )
+    parser.add_argument(
         "--with-fixture-store",
         action="store_true",
         help="在 test 模式显式拉起隔离 fixture-store Docker MinIO",
@@ -379,6 +384,10 @@ def parse_arguments(argv: list[str]):
         parser.error("--retire-finished-bootstrap 只用于 doctor/destroy --mode test")
     if options.scenario and (options.command != "up" or options.mode != "e2e"):
         parser.error("--scenario 只用于 up --mode e2e，不写入日常开发或单元测试库")
+    if options.with_inference and (
+        options.command != "up" or options.mode != "e2e" or not options.with_worker
+    ):
+        parser.error("--with-inference 只用于 up --mode e2e --with-worker")
     options.execute = execute
     return options
 
@@ -1374,7 +1383,9 @@ def run_processes(
         "exec",
         "recover-inference",
     }
-    needs_fixture_inference = canonical_e2e or bool(options.scenario)
+    needs_fixture_inference = (
+        canonical_e2e or bool(options.scenario) or options.with_inference
+    )
     ai_request_worker = os.environ.get("PLAYWRIGHT_AI_REQUEST_WORKER") == "1"
     if ai_request_worker and not (
         resources["mode"] == "e2e" and options.command == "exec" and options.with_worker
@@ -1703,16 +1714,21 @@ def run_processes(
             recovery_database = dispatch_url.replace(
                 "postgresql://", "postgresql+asyncpg://", 1
             )
+            worker_tasks = [
+                "app.workers.audit.persist_audit_entry",
+                "app.workers.tasks.batch_predict",
+            ]
+            schedules = ["recover-job-dispatches"]
+            if options.with_inference:
+                worker_tasks.append("app.workers.ml_health.check_ml_backends_health")
+                schedules.append("check-ml-backends-health")
             worker_specs = (
                 (
                     "worker",
                     "",
                     "default,media,cleanup,audit,export,image-pyramid,ml.cpu",
                     environment["DATABASE_URL"],
-                    (
-                        "app.workers.audit.persist_audit_entry",
-                        "app.workers.tasks.batch_predict",
-                    ),
+                    worker_tasks,
                 ),
                 (
                     "maintenance_worker",
@@ -1848,8 +1864,7 @@ def run_processes(
             )
             recovery_beat_command = (
                 "from app.workers.celery_app import celery_app; "
-                "key = 'recover-job-dispatches'; "
-                "celery_app.conf.beat_schedule = {key: celery_app.conf.beat_schedule[key]}; "
+                f"celery_app.conf.beat_schedule = {{key: celery_app.conf.beat_schedule[key] for key in {schedules!r}}}; "
                 f"celery_app.start(['beat', '--loglevel=WARNING', {('--schedule=' + schedule_path)!r}])"
             )
             beat = launch(
@@ -2009,7 +2024,7 @@ def run_processes(
                 atomic_json(record_path, record)
             children_exited = all(child.returncode is not None for child in children)
             if inference is not None and not record.get("unsettled_consumers"):
-                if options.scenario and not canonical_e2e and children_exited:
+                if not canonical_e2e and children_exited:
                     filtering_manifest = state_path(
                         Path(resources["root"]),
                         resources["mode"],
@@ -2230,6 +2245,8 @@ def _launch_detached_up(root: Path, resources: dict, options) -> dict:
         command.extend(["--scenario", options.scenario])
     if options.with_worker:
         command.append("--with-worker")
+    if options.with_inference:
+        command.append("--with-inference")
     if options.with_fixture_store:
         command.append("--with-fixture-store")
     if options.skip_migrations:

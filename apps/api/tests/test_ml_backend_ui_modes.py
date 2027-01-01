@@ -247,11 +247,15 @@ def _sam3_raw_setup(*, include_plugin_svg: bool = False) -> dict:
                 "is_interactive": False,
                 "supported_prompts": ["text"],
                 "supported_trackers": ["sam3_video"],
-                "supported_inputs": ["video"],
+                "text_driven_trackers": ["sam3_video"],
+                "max_window_frames": 7,
+                "supported_inputs": ["video", "bbox_prompt"],
                 "supported_geometric_outputs": ["mask"],
             },
         ],
         "ui_modes": ui_modes,
+        "tracker_ui": {"sam3_video": {"label": "字幕目标", "correction_label": "定位"}},
+        "tracker_options": [{"model_key": "injected"}],
     }
 
 
@@ -501,6 +505,17 @@ async def test_setup_capabilities_refresh_and_health_return_identical_ui_modes_a
     assert setup_body["video_model_version"] == "sam3-video-2.1"
 
     assert setup_body["ui_modes"] == caps_body["ui_modes"] == refresh_body["ui_modes"]
+    assert (
+        setup_body["tracker_options"]
+        == caps_body["tracker_options"]
+        == refresh_body["tracker_options"]
+    )
+    (option,) = setup_body["tracker_options"]
+    assert option["model_key"] == "sam3_video"
+    assert option["label"] == "字幕目标"
+    assert option["max_window_frames"] == 7
+    assert option["correction"] == "bbox"
+    assert option["seed_modes"] == []
     assert setup_body["warnings"] == caps_body["warnings"] == refresh_body["warnings"]
 
     mode_ids = [mode["id"] for mode in caps_body["ui_modes"]]
@@ -586,6 +601,7 @@ async def test_setup_capabilities_refresh_and_health_return_identical_ui_modes_a
     assert healthy is True
     health_caps = health_written["health_meta"]["capabilities"]
     assert health_caps["ui_modes"] == caps_body["ui_modes"]
+    assert health_caps["tracker_options"] == caps_body["tracker_options"]
     assert health_caps["warnings"] == caps_body["warnings"]
 
 

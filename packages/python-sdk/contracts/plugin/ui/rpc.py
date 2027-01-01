@@ -25,14 +25,18 @@ if TYPE_CHECKING:
 PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1"
 PLUGIN_UI_PROPOSAL_PROTOCOL = "yoao-ui-proposal/v1"
 PLUGIN_UI_SLOTS: tuple[str, ...] = ("workbench.inspector",)
-PLUGIN_UI_RENDERERS: tuple[str, ...] = ("declarative",)
+PLUGIN_UI_RENDERERS: tuple[str, ...] = ("declarative", "webview")
 PLUGIN_UI_CONTEXTS: tuple[str, ...] = (
     "annotate:image",
     "annotate:video",
     "review:image",
     "review:video",
 )
-PLUGIN_UI_RPC_OUTPUT_KINDS: tuple[str, ...] = ("ui_view", "proposal_bundle")
+PLUGIN_UI_RPC_OUTPUT_KINDS: tuple[str, ...] = (
+    "ui_view",
+    "proposal_bundle",
+    "image_analysis_heatmap",
+)
 PLUGIN_UI_PROPOSAL_KINDS: tuple[str, ...] = (
     "propose_candidates",
     "patch_selected_attributes",
@@ -77,7 +81,7 @@ PLUGIN_UI_IDENTIFIER_PATTERN = r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"
 _IDENTIFIER_RE = re.compile(PLUGIN_UI_IDENTIFIER_PATTERN)
 
 PluginUiSlot = Literal["workbench.inspector"]
-PluginUiRenderer = Literal["declarative"]
+PluginUiRenderer = Literal["declarative", "webview"]
 PluginUiViewProtocol = Literal["yoao-ui-view/v1"]
 PluginUiProposalProtocol = Literal["yoao-ui-proposal/v1"]
 PluginUiContext = Literal[
@@ -86,7 +90,7 @@ PluginUiContext = Literal[
     "review:image",
     "review:video",
 ]
-PluginUiRpcOutputKind = Literal["ui_view", "proposal_bundle"]
+PluginUiRpcOutputKind = Literal["ui_view", "proposal_bundle", "image_analysis_heatmap"]
 PluginUiProposalKind = Literal["propose_candidates", "patch_selected_attributes"]
 PluginUiTone = Literal["neutral", "info", "positive", "caution", "danger"]
 PluginUiAlertTone = Literal["info", "positive", "caution", "danger"]

@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { isVariantField } from "@/api/inferenceVariants";
 
 import { Switch } from "@/components/shadcn/ui/switch";
 import { Textarea } from "@/components/shadcn/ui/textarea";
@@ -82,9 +83,6 @@ export function toJsonSchemaObject(
   };
 }
 
-export const VARIANT_FIELD_KEYS = ["sam_variant", "dino_variant", "model_variant"] as const;
-const VARIANT_FIELD_SET = new Set<string>(VARIANT_FIELD_KEYS);
-
 const PLATFORM_ROLE_LABELS: Record<NonNullable<JsonSchemaField["x-platform-role"]>, string> = {
   confidence: "置信度阈值",
   iou: "IoU 阈值",
@@ -94,13 +92,9 @@ const PLATFORM_ROLE_LABELS: Record<NonNullable<JsonSchemaField["x-platform-role"
   modelVariant: "模型变体",
 };
 
-export function isVariantField(key: string, field: JsonSchemaField = {}): boolean {
-  return VARIANT_FIELD_SET.has(key) || field["x-platform-role"] === "modelVariant";
-}
-
 function fieldTitle(name: string, field: JsonSchemaField): string {
   const role = field["x-platform-role"];
-  return (role ? PLATFORM_ROLE_LABELS[role] : undefined) ?? field.title ?? name;
+  return field.title ?? (role ? PLATFORM_ROLE_LABELS[role] : undefined) ?? name;
 }
 
 export type SchemaFormColumns = 1 | 2 | "auto";
@@ -174,8 +168,7 @@ export function deriveDefaults(schema: JsonSchemaObject | undefined): Record<str
   const requiredSet = new Set(Array.isArray(schema.required) ? schema.required : []);
   for (const [key, raw] of Object.entries(schema.properties)) {
     const field = asField(raw);
-    if (isVariantField(key, field)) continue;
-    if (field.readOnly) continue;
+    if (isVariantField(key, field) || field.readOnly) continue;
     if (field.default !== undefined) {
       out[key] = field.default;
     } else if (field.type === "boolean" && requiredSet.has(key)) {

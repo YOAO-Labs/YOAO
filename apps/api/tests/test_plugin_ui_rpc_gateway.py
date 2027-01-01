@@ -193,6 +193,24 @@ async def gateway(db_session, httpx_client, super_admin, annotator, monkeypatch)
     )
 
 
+@pytest.mark.parametrize("chunked", [False, True])
+async def test_analysis_body_bounded_before_json_parsing(httpx_client, chunked):
+    url = f"/api/v1/projects/{uuid4()}/plugins/{uuid4()}/image-analysis/analyze"
+    invalid_json = b"[" * PLUGIN_UI_MAX_PAYLOAD_BYTES
+
+    async def chunks():
+        yield invalid_json
+        yield b"["
+
+    response = await httpx_client.post(
+        url,
+        content=chunks() if chunked else invalid_json + b"[",
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["detail"]["max_bytes"] == 256 * 1024
+
+
 async def test_slow_audit_holds_one_lease_and_drains_the_last_partial_batch(
     monkeypatch,
 ):

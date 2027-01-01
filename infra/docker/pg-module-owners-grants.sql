@@ -5038,6 +5038,33 @@ ALTER FUNCTION yoao_settings_v1.plugin_icon_exists(text)
     OWNER TO :"settings_owner";
 ALTER FUNCTION yoao_settings_v1.delete_unreferenced_plugin_icon(text,text[])
     OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.managed_panel_approvals OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.approve_managed_panels(uuid,uuid,jsonb,jsonb) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.bind_managed_panels(uuid,uuid) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.managed_panel_approval(uuid,text) OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.workbench_plugin_installations OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.workbench_plugin_assets OWNER TO :"settings_owner";
+ALTER TABLE yoao_settings_v1.project_workbench_plugins OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1._workbench_plugin_row_json(
+    yoao_settings_v1.workbench_plugin_installations
+) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.list_workbench_plugins() OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_workbench_plugin(uuid) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.upsert_workbench_plugin(jsonb) OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.put_workbench_plugin_asset(uuid,integer,text,text,text,text,bytea)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.get_workbench_plugin_asset(uuid,integer,text)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.set_workbench_plugin_status(uuid,text)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.delete_workbench_plugin(uuid)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.set_project_workbench_plugin_binding(uuid,uuid,boolean,uuid)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.list_project_workbench_plugins(uuid)
+    OWNER TO :"settings_owner";
+ALTER FUNCTION yoao_settings_v1.list_workbench_plugin_project_bindings(uuid)
+    OWNER TO :"settings_owner";
 REVOKE CREATE ON SCHEMA yoao_settings_v1 FROM :"settings_owner";
 
 GRANT USAGE ON SCHEMA yoao_identity_v1 TO :"settings_owner", :"diagnostics_owner";

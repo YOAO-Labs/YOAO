@@ -439,26 +439,33 @@ class FixtureBackendProcess:
 
 class FixtureBackends:
     def __init__(self):
-        self.runs: dict[UUID, FixtureBackendProcess] = {}
+        self.runs: dict[UUID, dict[str, FixtureBackendProcess]] = {}
 
-    async def start(self, run_id: UUID):
-        if run_id in self.runs:
-            raise RuntimeError("Fixture run already has a provider")
+    def providers(self):
+        for run_id, providers in self.runs.items():
+            for key, provider in providers.items():
+                yield run_id, key, provider
+
+    async def start(self, run_id: UUID, logical_key: str):
+        providers = self.runs.setdefault(run_id, {})
+        if logical_key in providers:
+            raise RuntimeError("Fixture run already has this provider")
         provider = FixtureBackendProcess(run_id)
-        self.runs[run_id] = provider
+        providers[logical_key] = provider
         await provider.start()
         return provider
 
     async def retire(self, run_id: UUID):
-        provider = self.runs.get(run_id)
-        if provider is None:
+        providers = self.runs.get(run_id)
+        if providers is None:
             return
-        await provider.close()
+        for provider in providers.values():
+            await provider.close()
         del self.runs[run_id]
 
     async def close(self):
         errors = []
-        for provider in self.runs.values():
+        for _, _, provider in self.providers():
             try:
                 await provider.close()
             except BaseException as error:

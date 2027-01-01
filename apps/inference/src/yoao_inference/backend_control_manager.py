@@ -34,12 +34,18 @@ from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointBinding,
     BackendEndpointPurpose,
 )
+from yoao.contracts.inference.execution import thaw_json
 from yoao.contracts.inference.plugin import PluginInstallation, plugin_is_active
 from yoao.contracts.plugin.ui import (
+    PLUGIN_UI_HEATMAP_MAX_PAYLOAD_BYTES,
+    PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
     PluginUiManifestV1,
+    parse_plugin_image_analysis_result_bytes,
     parse_plugin_proposal_bundle_bytes,
     parse_plugin_ui_view_bytes,
+    validate_image_analysis_target,
+    validate_rpc_input_against_schema,
 )
 
 from .backend_control_stats_postgres import (
@@ -65,9 +71,12 @@ from .host_guard import (
     InferenceHostDenied,
     build_pinned_http_transport,
     env_trusted_internal_networks,
+    is_loopback_url,
     parse_trusted_internal_networks,
     resolve_inference_security_profile,
 )
+from .input_locators import LocatorRejected, guard_remote_inputs
+from .owner_transport import ModelDispatchDenied
 from .request_tracking import RequestContext
 
 _HEALTH_META_KEYS = (
@@ -124,8 +133,8 @@ class UnregisteredSmokeDispatch(Protocol):
     def __call__(self, url: str, operation: str) -> AsyncContextManager[None]: ...
 
 
-class _ReadOnlyTransportConfig:
-    """Zero-copy read-only transport config for plugin_ui_rpc (avoids thawing manifest)."""
+class _PluginTransportConfig:
+    """Read-only transport configuration backed by the opened plugin snapshot."""
 
     __slots__ = (
         "id",
@@ -329,7 +338,11 @@ class BackendControlManager:
             } and not plugin_is_active(endpoint.extra_params):
                 raise BackendEndpointUnavailable()
             plugin_ui_installation: _ValidatedPluginUiInstallation | None = None
-            if request.operation == "plugin_ui_rpc":
+            is_plugin_ui_op = request.operation in {
+                "plugin_ui_rpc",
+                "plugin_image_analysis",
+            }
+            if is_plugin_ui_op:
                 plugin_ui_installation = _validate_plugin_ui_rpc_installation(
                     request, endpoint, self._plugin_ui_manifests
                 )
@@ -337,8 +350,8 @@ class BackendControlManager:
                 _NoAuthConfiguration(endpoint)
                 if request.operation == "catalog_fallback"
                 else (
-                    _ReadOnlyTransportConfig(endpoint)
-                    if request.operation == "plugin_ui_rpc"
+                    _PluginTransportConfig(endpoint)
+                    if is_plugin_ui_op
                     else endpoint.transport_configuration()
                 )
             )
@@ -447,6 +460,10 @@ class BackendControlManager:
             return result
         if operation == "plugin_ui_rpc":
             return await self._execute_plugin_ui_rpc(
+                request, transport, plugin_ui_installation
+            )
+        if operation == "plugin_image_analysis":
+            return await self._execute_plugin_image_analysis(
                 request, transport, plugin_ui_installation
             )
         raise ValueError("unsupported backend-control operation")
@@ -562,6 +579,146 @@ class BackendControlManager:
             "proposal": proposal.model_dump(
                 mode="json", by_alias=True, exclude_none=True
             ),
+            "plugin_duration_ms": round(plugin_duration_ms, 3),
+            "installation_revision": installation.revision,
+        }
+
+    async def _execute_plugin_image_analysis(
+        self,
+        request: BackendControlRequest,
+        transport: BackendTransport,
+        installation: _ValidatedPluginUiInstallation | None,
+    ) -> dict[str, Any]:
+        if installation is None:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_ui_not_authorized"},
+            )
+        payload = _require_object(request.body)
+        panel_id = payload["panel_id"]
+        method_name = payload["method"]
+        timeout_ms = payload["timeout_ms"]
+        rpc_payload = payload["payload"]
+        panel = next(
+            (item for item in installation.ui.panels if item.id == panel_id),
+            None,
+        )
+        method_spec = next(
+            (item for item in installation.ui.rpc_methods if item.name == method_name),
+            None,
+        )
+        if (
+            panel is None
+            or panel.image_analysis is None
+            or panel.image_analysis.method != method_name
+            or method_spec is None
+            or method_spec.read_only is not True
+            or method_spec.output_kind != "image_analysis_heatmap"
+        ):
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_image_analysis_not_authorized"},
+            )
+        context_val = rpc_payload.get("context")
+        if context_val not in panel.contexts or context_val not in {
+            "annotate:image",
+            "review:image",
+        }:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_image_analysis_context_forbidden"},
+            )
+        image_obj = rpc_payload.get("image")
+        if (
+            set(rpc_payload)
+            != {
+                "protocol",
+                "panel_id",
+                "method",
+                "context",
+                "task_id",
+                "image",
+                "model_id",
+                "target",
+                "params",
+            }
+            or rpc_payload["protocol"] != PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL
+            or rpc_payload.get("panel_id") != panel_id
+            or rpc_payload.get("method") != method_name
+            or type(rpc_payload.get("params")) is not dict
+            or not isinstance(image_obj, dict)
+            or set(image_obj) != {"url", "width", "height", "version"}
+            or type(image_obj["url"]) is not str
+            or not image_obj["url"]
+            or type(image_obj["width"]) is not int
+            or image_obj["width"] <= 0
+            or type(image_obj["height"]) is not int
+            or image_obj["height"] <= 0
+            or type(image_obj.get("version")) is not str
+            or not image_obj["version"]
+            or type(rpc_payload.get("task_id")) is not str
+            or type(rpc_payload.get("model_id")) is not str
+        ):
+            raise BackendTransportError(
+                status_code=422,
+                detail={"reason": "invalid_image_analysis_request"},
+            )
+        model_spec = next(
+            (
+                m
+                for m in panel.image_analysis.models
+                if m.model_id == rpc_payload["model_id"]
+            ),
+            None,
+        )
+        if model_spec is None:
+            raise BackendTransportError(
+                status_code=403,
+                detail={"reason": "plugin_image_analysis_model_not_authorized"},
+            )
+        try:
+            validate_rpc_input_against_schema(
+                rpc_payload["params"], method_spec.input_schema, label="params"
+            )
+            expected_target = validate_image_analysis_target(
+                rpc_payload.get("target"), model_spec
+            )
+            guard_remote_inputs([image_obj], transport.base_url)
+        except LocatorRejected as exc:
+            raise BackendTransportError(
+                status_code=422,
+                detail={"reason": exc.reason},
+            ) from None
+        except ValueError as exc:
+            raise BackendTransportError(
+                status_code=422,
+                detail={"reason": "invalid_image_analysis_target"},
+            ) from exc
+
+        effective_timeout_s = min(timeout_ms, method_spec.timeout_ms) / 1000.0
+        raw_bytes, plugin_duration_ms = await transport.plugin_image_analysis(
+            method_name, rpc_payload, timeout_seconds=effective_timeout_s
+        )
+        try:
+            parsed = parse_plugin_image_analysis_result_bytes(
+                raw_bytes,
+                expected_task_id=rpc_payload["task_id"],
+                expected_image_version=image_obj["version"],
+                expected_width=image_obj["width"],
+                expected_height=image_obj["height"],
+                expected_model_id=model_spec.model_id,
+                expected_target=expected_target,
+                max_bytes=PLUGIN_UI_HEATMAP_MAX_PAYLOAD_BYTES,
+            )
+            stats = parsed.heatmap.compute_stats()
+        except ValueError as exc:
+            raise BackendTransportError(
+                status_code=502,
+                detail={"reason": "invalid_plugin_image_analysis_result"},
+            ) from exc
+        return {
+            "result": parsed.model_dump(mode="json", exclude_none=True),
+            "stats": stats.model_dump(mode="json"),
             "plugin_duration_ms": round(plugin_duration_ms, 3),
             "installation_revision": installation.revision,
         }
@@ -1131,6 +1288,26 @@ def _validate_plugin_ui_rpc_installation(
                 "current_revision": revision if type(revision) is int else None,
             },
         )
+    if request.operation == "plugin_image_analysis":
+        try:
+            installation = PluginInstallation.model_validate(thaw_json(plugin))
+        except ValueError:
+            raise BackendEndpointUnavailable() from None
+        supervised_cpu = (
+            execution_mode == "uv_venv"
+            and installation.manifest.resource.device == "cpu"
+            and endpoint.auth_method == "none"
+            and is_loopback_url(endpoint.url)
+        )
+        if (
+            (not supervised_cpu and endpoint.auth_method != "token")
+            or installation.resource.gpu_resource_id != endpoint.gpu_resource_id
+            or installation.manifest.ui is None
+        ):
+            raise BackendEndpointUnavailable()
+        return _ValidatedPluginUiInstallation(
+            execution_mode, revision, installation.manifest.ui
+        )
     raw_ui = manifest.get("ui") if isinstance(manifest, Mapping) else None
     if not isinstance(raw_ui, Mapping):
         raise BackendTransportError(
@@ -1174,6 +1351,12 @@ def _safe_probe_error(error: Exception) -> str:
 
 
 def _failure(error: Exception) -> BackendControlFailure:
+    if isinstance(error, ModelDispatchDenied):
+        return BackendControlFailure(
+            code="model_dispatch_denied",
+            status_code=409,
+            detail={"reason": "model_dispatch_denied"},
+        )
     if isinstance(error, BackendEndpointUnavailable):
         return BackendControlFailure(
             code="backend_endpoint_unavailable",

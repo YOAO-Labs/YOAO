@@ -31,6 +31,7 @@ import {
 
 export interface InferenceContainerDeployPrefill {
   catalogId?: string;
+  matchPluginIds?: readonly string[];
   name?: string;
   displayName?: string;
   image?: string;

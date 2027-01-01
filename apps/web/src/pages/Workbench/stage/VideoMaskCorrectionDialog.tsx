@@ -45,6 +45,8 @@ export interface VideoMaskCorrectionModel {
   backendId: string;
   modelKey: string;
   modelId: string;
+  label: string;
+  priority: number;
   nativeMask: boolean;
   textRequired: boolean;
   maxWindowFrames: number;
@@ -70,19 +72,15 @@ const DEFAULT_SPAN = 30;
 function preferredCorrectionModel(
   models: VideoMaskCorrectionModel[],
 ): VideoMaskCorrectionModel | null {
-  for (const modelKey of ["sam3_video_interactive", "sam2_video", "sam3_video"]) {
-    const model = models.find((item) => item.modelKey === modelKey);
-    if (model) return model;
-  }
-  return models[0] ?? null;
+  return models.reduce<VideoMaskCorrectionModel | null>((best, model) => {
+    if (!best || (model.nativeMask && !best.nativeMask)) return model;
+    return model.nativeMask === best.nativeMask && model.priority > best.priority ? model : best;
+  }, null);
 }
 
 function modelLabel(model: VideoMaskCorrectionModel | null): string {
-  if (model?.modelKey === "sam3_video_interactive") return "SAM3 PVS · 使用原生 Mask 像素";
-  if (model?.modelKey === "sam2_video") return "Grounded-SAM2 · 使用原生 Mask 像素";
-  if (model?.modelKey === "sam3_video") return "SAM3 Multiplex · 使用外接框";
-  if (model) return `${model.modelKey} · ${model.nativeMask ? "使用原生 Mask 像素" : "使用外接框"}`;
-  return "无可用纠错模型";
+  if (!model) return "无可用纠错模型";
+  return `${model.label} · ${model.nativeMask ? "使用原生 Mask 像素" : "使用外接框"}`;
 }
 
 export function correctionWindow(
@@ -128,7 +126,15 @@ export function VideoMaskCorrectionDialog({
     setMode("save_only");
     setAllowFallback(false);
     setText("");
-  }, [open, frameIndex]);
+  }, [
+    open,
+    frameIndex,
+    model?.backendId,
+    model?.modelId,
+    model?.modelKey,
+    nativeMask,
+    model?.textRequired,
+  ]);
 
   const propagationRequested = mode !== "save_only";
   const validDirectionalWindow =

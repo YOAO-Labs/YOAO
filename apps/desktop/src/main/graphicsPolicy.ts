@@ -4,6 +4,9 @@ import type { DesktopGraphicsMode, DesktopGraphicsProfile } from "../shared/ipc.
 import { isAuthorizedSender } from "./security.js";
 
 export const MAX_CONSECUTIVE_GPU_CRASHES = 2;
+export const PLUGIN_SANDBOX_PATH = "/plugin-sandbox.html";
+export const PLUGIN_SANDBOX_STYLE_HASH = "sha256-OJXNRfrzs2RDBIz1QEGDe9hRWW6u+YUXGoCPw/Qoqyo=";
+export const PLUGIN_SANDBOX_SCRIPT_HASH = "sha256-Am48U3KFjYihMhn7d4oX5vz1ZpkdnTXk+x2BXN8qMF4=";
 
 const LOCAL_EXPOSED_HEADERS =
   "Content-Length, Content-Range, ETag, X-Original-Owner-Kind, X-Original-Content-Id, X-Content-SHA256, X-Original-Size-Bytes, X-Original-Version-Token, X-Yoao-Asset-Transport";
@@ -67,6 +70,37 @@ function setHeaderCaseInsensitive(
   headers[targetName] = [value];
 }
 
+export function isPluginSandboxUrl(requestUrl: string, authorizedOrigin: string): boolean {
+  if (!isAuthorizedSender(requestUrl, authorizedOrigin)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(requestUrl);
+    return parsed.pathname === PLUGIN_SANDBOX_PATH && !parsed.search && !parsed.hash;
+  } catch {
+    return false;
+  }
+}
+
+export function buildPluginSandboxCsp(): string {
+  return [
+    "default-src 'none'",
+    `script-src '${PLUGIN_SANDBOX_SCRIPT_HASH}' blob:`,
+    "worker-src blob:",
+    "child-src blob:",
+    `style-src '${PLUGIN_SANDBOX_STYLE_HASH}'`,
+    "img-src 'none'",
+    "media-src 'none'",
+    "connect-src 'none'",
+    "font-src 'none'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
+
 export function buildLocalWindowCsp(authorizedOrigin: string): string {
   const wsOrigin = authorizedOrigin.replace(/^http:/i, "ws:");
   return [
@@ -76,6 +110,7 @@ export function buildLocalWindowCsp(authorizedOrigin: string): string {
     `img-src 'self' ${authorizedOrigin} yoao-asset: blob: data:`,
     `media-src 'self' ${authorizedOrigin} yoao-asset: blob: data:`,
     `connect-src 'self' ${authorizedOrigin} ${wsOrigin} yoao-asset: blob: data:`,
+    `frame-src 'self' ${authorizedOrigin}`,
     `worker-src 'self' ${authorizedOrigin} blob:`,
     `font-src 'self' ${authorizedOrigin} data:`,
     "object-src 'none'",
@@ -96,6 +131,14 @@ export function buildLocalWindowSecurityHeaders(
     for (const [key, value] of Object.entries(existingHeaders)) {
       next[key] = [...value];
     }
+  }
+  if (isPluginSandboxUrl(requestUrl, authorizedOrigin)) {
+    setHeaderCaseInsensitive(next, "Cross-Origin-Embedder-Policy", "require-corp");
+    setHeaderCaseInsensitive(next, "Cross-Origin-Resource-Policy", "same-origin");
+    setHeaderCaseInsensitive(next, "Referrer-Policy", "no-referrer");
+    setHeaderCaseInsensitive(next, "X-Content-Type-Options", "nosniff");
+    setHeaderCaseInsensitive(next, "Content-Security-Policy", buildPluginSandboxCsp());
+    return next;
   }
   setHeaderCaseInsensitive(next, "Cross-Origin-Opener-Policy", "same-origin");
   setHeaderCaseInsensitive(next, "Cross-Origin-Embedder-Policy", "require-corp");

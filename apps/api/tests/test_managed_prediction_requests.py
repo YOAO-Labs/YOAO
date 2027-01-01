@@ -17,9 +17,28 @@ from app.db.models.prediction import FailedPrediction
 from app.db.models.task_dataset_item_link import TaskDatasetItemLink
 from app.services import jobs_lifecycle_data as jobs
 from app.services.dataset_assets import register_item_asset
-from app.services.prediction_execution import load_snapshot
+from app.services.prediction_execution import freeze_builtin_defaults, load_snapshot
 from app.workers import predictions_retry, tasks as worker
 from tests.factory import create_project, create_task
+
+
+def test_frozen_defaults_exclude_weight_axes_and_read_only_service_settings():
+    model = {
+        "supported_variants": [
+            {"key": "encoder", "variants": [{"value": "fast"}, {"value": "fine"}]}
+        ],
+        "params": {
+            "properties": {
+                "encoder": {"default": "fast"},
+                "score": {"default": 0.5},
+                "embedding_cache_size": {"default": 32, "readOnly": True},
+            }
+        },
+    }
+    stage = {"model_variants": {"encoder": "fine"}}
+    freeze_builtin_defaults(SimpleNamespace(health_meta={}), model, stage)
+    assert stage["model_variants"] == {"encoder": "fine"}
+    assert stage["params"] == {"score": 0.5}
 
 
 async def managed_task(db, project, owner, *, primary=False, task=None, size=(12, 8)):

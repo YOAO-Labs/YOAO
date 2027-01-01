@@ -403,6 +403,62 @@ def test_split_reachability_and_bidirectional_vs_channel_vs_blocked_rewriting(
     assert b"".join(chunks) == payload
 
 
+@pytest.mark.asyncio
+async def test_analysis_image_uses_versioned_target_storage_or_scoped_ssh(
+    tmp_path, monkeypatch
+):
+    from fastapi import HTTPException
+
+    from app.services import inference_data_channel
+    from app.services.plugin_image_analysis import _remote_image_url
+    from app.services.storage import storage_service
+
+    monkeypatch.delenv("PLUGIN_CONTROL_API_URL", raising=False)
+    monkeypatch.setattr(settings, "ml_backend_storage_host", "")
+    store = InferenceDataChannelStore(tmp_path / "channels")
+    monkeypatch.setattr(
+        inference_data_channel, "InferenceDataChannelStore", lambda: store
+    )
+    plugin = SimpleNamespace(
+        id=uuid.uuid4(), url="http://10.0.0.8:8080", extra_params={}
+    )
+    task, project, lease = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    data = b"verified-image-data"
+    identity = {"sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}
+    storage = _FakeS3Client({(settings.s3_inputs_bucket, "image.png", "v3"): data})
+    monkeypatch.setattr(storage_service, "client", storage)
+    image = SimpleNamespace(
+        url=f"http://minio:9000/{settings.s3_inputs_bucket}/image.png?versionId=v3",
+        inputs=SimpleNamespace(record=SimpleNamespace(id=lease)),
+    )
+    with pytest.raises(HTTPException) as denied:
+        await _remote_image_url(plugin, image, identity, project, task)
+    assert denied.value.detail["error_code"] == "remote_input_return_path_unavailable"
+
+    store.configure_direct_storage_host(plugin.id, target_storage_host="10.0.0.1:9000")
+    signed = urlsplit(await _remote_image_url(plugin, image, identity, project, task))
+    assert signed.netloc == "10.0.0.1:9000"
+    assert "versionId=v3" in signed.query
+
+    store.configure_direct_storage_host(plugin.id, target_storage_host=None)
+    channel = store.authorize_channel(
+        plugin.id, remote_bind_port=18940, ttl_seconds=600, owner_runner_id="runner"
+    )
+    _connect(store, plugin.id, channel)
+    url = await _remote_image_url(plugin, image, identity, project, task)
+    assert url.startswith("http://127.0.0.1:18940/inference-inputs/")
+    grant = store.authorize_token_read(
+        url.rsplit("/", 1)[1], expected_registry_id=plugin.id
+    )
+    assert (grant.project_id, grant.task_id, grant.job_id) == (
+        str(project),
+        str(task),
+        str(lease),
+    )
+    assert (grant.object_version, grant.content_sha256) == ("v3", identity["sha256"])
+    assert b"".join(read_granted_object_stream(grant, s3_client=storage)[2]) == data
+
+
 def test_grant_rejects_unauthorized_cross_target_version_drift_digest_drift_revoked_expired_and_disconnected(
     tmp_path,
 ):
