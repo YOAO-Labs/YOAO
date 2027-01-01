@@ -526,7 +526,14 @@ export function catalog(source?: Source, filter: Filter = {}): Route {
         for (const item of workbench) {
           if ((tier && tier !== item.tier) || (enabled && !isActive(item.status))) continue;
           const row = workbenchRow(item);
-          if (q && !matching(q, row.facts.map((f) => f.value))) continue;
+          if (
+            q &&
+            !matching(
+              q,
+              row.facts.map((f) => f.value),
+            )
+          )
+            continue;
           if (isActive(item.status)) active++;
           rows.push(row);
         }

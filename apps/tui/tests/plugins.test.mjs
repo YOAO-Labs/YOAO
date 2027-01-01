@@ -878,9 +878,10 @@ test("工作台插件区分目录来源、个人预设和实际安装，按角�
   assert.ok(!(await load(preview.link, data, member)).items.some((item) => item.link));
   const enabled = await marketRoute("已启用");
   const personal = await load(enabled, data, member);
-  assert.deepEqual(personal.items.map((item) => item.id), [
-    "official:workbench_preset:yoao.preset.shortcuts-cvat",
-  ]);
+  assert.deepEqual(
+    personal.items.map((item) => item.id),
+    ["official:workbench_preset:yoao.preset.shortcuts-cvat"],
+  );
 
   const installed = { [workbenchPath]: { installations: [workbench] } };
   const page = await load(category, { ...data, ...installed }, manager);
@@ -907,9 +908,10 @@ test("工作台插件区分目录来源、个人预设和实际安装，按角�
     { ...data, [workbenchPath]: { installations: [{ ...workbench, status: "disabled" }] } },
     manager,
   );
-  assert.deepEqual(disabled.items.map((item) => item.id), [
-    "official:workbench_preset:yoao.preset.shortcuts-cvat",
-  ]);
+  assert.deepEqual(
+    disabled.items.map((item) => item.id),
+    ["official:workbench_preset:yoao.preset.shortcuts-cvat"],
+  );
   const partial = await load(enabled, { ...data, [workbenchPath]: denied }, manager);
   assert.equal(partial.total, null);
   assert.match(partial.summary, /工作台插件实例无查看权限/);
@@ -958,7 +960,11 @@ test("工作台安装按 UUID 读取，绑定归属及详情身份必须一致�
     { status: "prepared" },
   ]) {
     await assert.rejects(
-      load(filtered, { [workbenchPath]: { installations: [{ ...workbench, ...invalid }] } }, manager),
+      load(
+        filtered,
+        { [workbenchPath]: { installations: [{ ...workbench, ...invalid }] } },
+        manager,
+      ),
       /ID 无效|格式/,
     );
   }

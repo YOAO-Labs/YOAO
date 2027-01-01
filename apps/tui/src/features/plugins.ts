@@ -70,7 +70,12 @@ export function pluginInstances(): Route {
         instances(true),
       ]);
     entries.push(
-      ["项目管理", "可管理插件实例", "已部署实例、启动条件和工作台插件的项目绑定", instances(false)],
+      [
+        "项目管理",
+        "可管理插件实例",
+        "已部署实例、启动条件和工作台插件的项目绑定",
+        instances(false),
+      ],
       ["项目管理", "可管理项目", "项目范围、项目资料与已授权的插件面板声明", manageableProjects()],
     );
     return sections("仅查看平台记录 · 不探测、启停或部署插件", entries);
