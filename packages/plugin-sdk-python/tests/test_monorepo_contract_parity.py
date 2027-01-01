@@ -131,6 +131,60 @@ def test_workbench_manifest_accepted_and_invalid_variants_rejected() -> None:
             validate_manifest_dict(over_limit)
 
 
+def test_backend_rpc_webview_rejects_image_analysis_caps_without_declaration() -> None:
+    from yoao_plugin_sdk.ui_view import PluginUiManifestV1
+
+    def _make_manifest(
+        required_capabilities: list[str], allowed_actions: list[str]
+    ) -> dict:
+        return {
+            "panels": [
+                {
+                    "id": "rpc_panel",
+                    "title": "RPC Panel",
+                    "slot": "workbench.inspector",
+                    "renderer": "webview",
+                    "contexts": ["annotate:image"],
+                    "methods": ["inspect"],
+                    "initial_method": "inspect",
+                    "sandbox": {
+                        "entry": "panel.worker.js",
+                        "media_type": "application/javascript",
+                        "sha256": "a" * 64,
+                        "size_bytes": 64,
+                        "targets": ["web"],
+                        "bridge_version": "1.1",
+                        "required_capabilities": required_capabilities,
+                        "data_source": "backend_rpc",
+                        "allowed_actions": allowed_actions,
+                    },
+                }
+            ],
+            "rpc_methods": [
+                {
+                    "name": "inspect",
+                    "read_only": True,
+                    "output_kind": "ui_view",
+                    "view_protocol": "yoao-ui-view/v1",
+                }
+            ],
+        }
+
+    assert (
+        PluginUiManifestV1.model_validate(_make_manifest(["rpc.read_only"], []))
+        .panels[0]
+        .id
+        == "rpc_panel"
+    )
+    for bad_caps, bad_actions in (
+        (["rpc.read_only", "image.analyze_read_only"], []),
+        (["rpc.read_only", "overlay.heatmap_2d"], []),
+        (["rpc.read_only", "image.analyze_read_only"], ["analyze_image"]),
+    ):
+        with pytest.raises(ValidationError, match="image_analysis"):
+            PluginUiManifestV1.model_validate(_make_manifest(bad_caps, bad_actions))
+
+
 def test_target_devices_align_with_host_and_reject_rocm() -> None:
     assert TARGET_DEVICE_VALUES == ("cpu", "cuda", "mps")
     with pytest.raises(ValidationError, match="device"):

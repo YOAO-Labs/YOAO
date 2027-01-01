@@ -499,6 +499,9 @@ _SANDBOX_SUMMARY_FORBIDDEN_CAPABILITIES = frozenset(
     }
 )
 _SANDBOX_BACKEND_FORBIDDEN_CAPABILITIES = frozenset({"summary.read"})
+_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES = frozenset(
+    {"image.analyze_read_only", "overlay.heatmap_2d"}
+)
 _SANDBOX_ACTION_TO_CAPABILITY = {
     "focus_annotation": "action.focus_annotation",
     "seek_frame": "action.seek_frame",
@@ -802,6 +805,14 @@ class PluginUiPanelV1(BaseModel):
                 )
                 object.__setattr__(self, "view_protocol", panel.view_protocol)
                 return self
+            if (
+                set(parsed_sandbox.required_capabilities)
+                & _SANDBOX_IMAGE_ANALYSIS_CAPABILITIES
+                or "analyze_image" in parsed_sandbox.allowed_actions
+            ):
+                raise ValueError(
+                    "panels requesting image analysis capabilities or analyze_image must declare panels[].image_analysis"
+                )
             if not self.methods or self.initial_method not in self.methods:
                 raise ValueError(
                     "backend_rpc webview panels without image_analysis require methods and initial_method"
