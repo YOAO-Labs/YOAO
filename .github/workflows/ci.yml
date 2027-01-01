@@ -734,7 +734,7 @@ jobs:
         with:
           version: "0.11.29"
           enable-cache: false
-      - name: Test installed SDK distributions against the released Plugin-SDK lock
+      - name: Test installed SDK distributions from monorepo
         id: sdk-tests
         run: python scripts/ci/test-sdk-distributions.py "$RUNNER_TEMP/sdk-reports"
       - name: Upload SDK results
@@ -788,7 +788,7 @@ jobs:
           RUN_JS: ${{ matrix.run_js }}
         run: |
           args=(
-            --monorepo-plugin-sdk
+            --plugin-sdk
             --target-python "$TARGET_PYTHON"
           )
           if [ "$RUN_JS" = "true" ]; then

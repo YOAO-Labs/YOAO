@@ -28,7 +28,7 @@ for lock_path, dependencies in (
         )
 
 
-THIRD_PARTY_REPOS = ("YOAO-Docs", "YOAO-Plugins", "Plugin-SDK")
+THIRD_PARTY_REPOS = ("YOAO-Docs", "YOAO-Plugins")
 
 
 def git_env():
@@ -161,7 +161,8 @@ def test_setup(launcher):
         assert calls.read_text().splitlines() == [
             "pnpm install --frozen-lockfile",
             "uv sync --project apps/api --locked --extra test",
-            "uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol --group plugin-tests",
+            "uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol",
+            f"uv pip install --python {worktree}/packages/python-sdk/.venv/bin/python --no-deps -e {worktree}/packages/plugin-sdk-python",
             "pnpm codegen",
         ]
         assert not (worktree / "apps/api/.venv").is_symlink()

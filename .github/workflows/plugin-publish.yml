@@ -1,10 +1,14 @@
 name: Plugin SDK publish
 
 on:
+  push:
+    tags:
+      - "plugin-sdk-v[0-9]+.[0-9]+.[0-9]+"
+      - "plugin-sdk-v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"
   workflow_dispatch:
     inputs:
       target:
-        description: "Publish target (dry-run verifies only; testpypi tests PyPI OIDC; pypi-and-npm is enabled at PR-5 cutover)"
+        description: "Publish target (dry-run verifies only; testpypi tests PyPI OIDC; pypi-and-npm publishes to PyPI and npm)"
         required: true
         default: dry-run
         type: choice
@@ -24,7 +28,7 @@ on:
         type: boolean
 
 env:
-  PLUGIN_PUBLISH_PRODUCTION_ENABLED: "false"
+  PLUGIN_PUBLISH_PRODUCTION_ENABLED: "true"
 
 permissions:
   contents: read
@@ -69,6 +73,19 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify protected tag belongs to the default branch
+        if: github.event_name == 'push'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_PROTECTED:-false}" != "true" ]]; then
+            echo "::error::Tag push publication requires a protected plugin-sdk-v* tag."
+            exit 1
+          fi
+          git fetch origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/$DEFAULT_BRANCH"
 
       - name: Resolve dispatch to a commit on the workflow branch
         if: github.event_name == 'workflow_dispatch'
@@ -278,12 +295,16 @@ jobs:
             node --input-type=module -e "
               import { fileURLToPath } from 'node:url';
               import * as sdk from '@yoao/plugin-sdk';
+              import * as contracts from '@yoao/plugin-sdk/contracts';
               import * as sandbox from '@yoao/plugin-sdk/sandbox';
               const mainPath = fileURLToPath(import.meta.resolve('@yoao/plugin-sdk'));
+              const contractsPath = fileURLToPath(import.meta.resolve('@yoao/plugin-sdk/contracts'));
               const sandboxPath = fileURLToPath(import.meta.resolve('@yoao/plugin-sdk/sandbox'));
               if (!mainPath.includes('js-verify/node_modules/@yoao/plugin-sdk')) throw new Error(mainPath);
+              if (!contractsPath.includes('js-verify/node_modules/@yoao/plugin-sdk')) throw new Error(contractsPath);
               if (!sandboxPath.includes('js-verify/node_modules/@yoao/plugin-sdk')) throw new Error(sandboxPath);
               if (typeof sdk.validateManifest !== 'function') throw new Error('missing validateManifest');
+              if (typeof contracts.validateManifest !== 'function') throw new Error('missing contracts.validateManifest');
               if (typeof sandbox.createSandboxPanel !== 'function') throw new Error('missing createSandboxPanel');
             "
           )

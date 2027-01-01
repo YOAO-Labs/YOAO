@@ -136,34 +136,95 @@ def verify_web_dist(dist_dir: Path, web_version: str) -> dict[str, Any]:
     }
 
 
-def verify_plugin_sdk_lock(project: Path) -> str:
-    metadata = tomllib.loads((project / "pyproject.toml").read_text())
-    sources = metadata.get("tool", {}).get("uv", {}).get("sources", {})
-    lock = tomllib.loads((project / "uv.lock").read_text())
-    packages = [p for p in lock["package"] if p["name"] == "yoao-plugin-sdk"]
-    if len(packages) != 1 or "yoao-plugin-sdk" in sources:
+def verify_monorepo_plugin_sdk(repo_root: Path = ROOT) -> str:
+    sdk_dir = repo_root / "packages/python-sdk"
+    sdk_meta = tomllib.loads((sdk_dir / "pyproject.toml").read_text(encoding="utf-8"))
+    if "plugin-tests" in sdk_meta.get("dependency-groups", {}):
         raise ValueError(
-            "Run SDK rollout before release: expected one public plugin SDK"
+            "packages/python-sdk/pyproject.toml still declares legacy dependency-group plugin-tests"
         )
-    package = packages[0]
-    version = package["version"]
+    sources = sdk_meta.get("tool", {}).get("uv", {}).get("sources", {})
+    if "yoao-plugin-sdk" in sources:
+        raise ValueError(
+            "packages/python-sdk/pyproject.toml must not pin yoao-plugin-sdk in [tool.uv.sources]"
+        )
+    lock = tomllib.loads((sdk_dir / "uv.lock").read_text(encoding="utf-8"))
+    if any(p.get("name") == "yoao-plugin-sdk" for p in lock.get("package", [])):
+        raise ValueError(
+            "packages/python-sdk/uv.lock must not retain a legacy yoao-plugin-sdk entry"
+        )
+
+    py_ver_path = (
+        repo_root / "packages/plugin-sdk-python/src/yoao_plugin_sdk/_version.py"
+    )
+    py_tree = ast.parse(
+        py_ver_path.read_text(encoding="utf-8"), filename=str(py_ver_path)
+    )
+    py_versions = [
+        node.value.value
+        for node in py_tree.body
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "__version__"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    ]
+    if len(py_versions) != 1:
+        raise ValueError(f"Expected single literal __version__ in {py_ver_path}")
+    py_version = py_versions[0]
+
+    js_manifest = json.loads(
+        (repo_root / "packages/plugin-sdk-js/package.json").read_text(encoding="utf-8")
+    )
+    js_version = js_manifest.get("version")
     if (
-        not re.fullmatch(r"\d+\.\d+\.\d+", version)
-        or f"yoao-plugin-sdk[inference-runtime]=={version}"
-        not in metadata["dependency-groups"]["plugin-tests"]
-        or package["source"] != {"registry": "https://pypi.org/simple"}
-        or not any(
-            wheel["url"].startswith("https://files.pythonhosted.org/")
-            and re.fullmatch(r"sha256:[a-f0-9]{64}", wheel["hash"])
-            for wheel in package.get("wheels", [])
-        )
+        js_manifest.get("name") != "@yoao/plugin-sdk"
+        or not isinstance(js_version, str)
+        or not re.fullmatch(r"\d+\.\d+\.\d+", py_version)
+        or js_version != py_version
     ):
-        raise ValueError("Run SDK rollout before release: expected a stable PyPI wheel")
-    return version
+        raise ValueError(
+            f"Expected matching stable monorepo plugin SDK versions, got python={py_version!r} js={js_version!r}"
+        )
+
+    return py_version
+
+
+def parse_distribution_checksums(sums_path: Path) -> dict[str, dict[str, str]]:
+    parsed: dict[str, dict[str, str]] = {}
+    for line in sums_path.read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split()
+        if len(parts) != 2:
+            continue
+        digest, filename = parts
+        if filename.startswith("yoao_sdk-"):
+            pkg = "yoao-sdk"
+        elif filename.startswith("yoao_plugin_sdk-"):
+            pkg = "yoao-plugin-sdk"
+        elif filename.startswith("yoao-plugin-sdk-"):
+            pkg = "@yoao/plugin-sdk"
+        else:
+            continue
+        if filename.endswith(".whl"):
+            kind = "wheel"
+        elif filename.endswith(".tar.gz"):
+            kind = "sdist"
+        elif filename.endswith(".tgz"):
+            kind = "tarball"
+        else:
+            continue
+        entry = parsed.setdefault(pkg, {})
+        if f"{kind}_name" in entry:
+            raise ValueError(f"Duplicate {pkg} {kind} entry in {sums_path.name}")
+        entry[f"{kind}_name"] = filename
+        entry[f"{kind}_sha256"] = digest
+    return parsed
 
 
 def verify_sdk_distribution(reports_dir: Path) -> dict[str, Any]:
-    plugin_sdk_version = verify_plugin_sdk_lock(ROOT / "packages/python-sdk")
+    plugin_sdk_version = verify_monorepo_plugin_sdk(ROOT)
     sdk_version, target_version = read_sdk_version_literals()
     proc = subprocess.run(
         [
@@ -186,16 +247,26 @@ def verify_sdk_distribution(reports_dir: Path) -> dict[str, Any]:
     wheel_sha = ""
     sdist_name = ""
     sdist_sha = ""
+    plugin_wheel_name = ""
+    plugin_wheel_sha = ""
+    plugin_sdist_name = ""
+    plugin_sdist_sha = ""
     if sums_path.is_file():
-        for line in sums_path.read_text(encoding="utf-8").splitlines():
-            parts = line.strip().split()
-            if len(parts) != 2:
-                continue
-            digest, filename = parts
-            if filename.endswith(".whl"):
-                wheel_name, wheel_sha = filename, digest
-            elif filename.endswith(".tar.gz"):
-                sdist_name, sdist_sha = filename, digest
+        try:
+            checksums = parse_distribution_checksums(sums_path)
+        except ValueError as exc:
+            problems.append(str(exc))
+            checksums = {}
+        platform_entry = checksums.get("yoao-sdk", {})
+        wheel_name = platform_entry.get("wheel_name", "")
+        wheel_sha = platform_entry.get("wheel_sha256", "")
+        sdist_name = platform_entry.get("sdist_name", "")
+        sdist_sha = platform_entry.get("sdist_sha256", "")
+        plugin_entry = checksums.get("yoao-plugin-sdk", {})
+        plugin_wheel_name = plugin_entry.get("wheel_name", "")
+        plugin_wheel_sha = plugin_entry.get("wheel_sha256", "")
+        plugin_sdist_name = plugin_entry.get("sdist_name", "")
+        plugin_sdist_sha = plugin_entry.get("sdist_sha256", "")
     else:
         problems.append("distributions.sha256 missing")
 
@@ -223,6 +294,10 @@ def verify_sdk_distribution(reports_dir: Path) -> dict[str, Any]:
         problems.append("wheel checksum missing")
     if not sdist_name or not sdist_sha:
         problems.append("sdist checksum missing")
+    if not plugin_wheel_name or not plugin_wheel_sha:
+        problems.append("plugin SDK wheel checksum missing")
+    if not plugin_sdist_name or not plugin_sdist_sha:
+        problems.append("plugin SDK sdist checksum missing")
 
     return {
         "status": "passed" if not problems else "failed",
@@ -234,6 +309,14 @@ def verify_sdk_distribution(reports_dir: Path) -> dict[str, Any]:
             "wheel_sha256": f"sha256:{wheel_sha}" if wheel_sha else "",
             "sdist_name": sdist_name,
             "sdist_sha256": f"sha256:{sdist_sha}" if sdist_sha else "",
+            "plugin_wheel_name": plugin_wheel_name,
+            "plugin_wheel_sha256": f"sha256:{plugin_wheel_sha}"
+            if plugin_wheel_sha
+            else "",
+            "plugin_sdist_name": plugin_sdist_name,
+            "plugin_sdist_sha256": f"sha256:{plugin_sdist_sha}"
+            if plugin_sdist_sha
+            else "",
             "suite_case_counts": suite_counts,
             "problems": problems,
         },

@@ -63,7 +63,7 @@ def _validate(request):
     ):
         raise ValueError("Expected the three stable SDK versions")
     if not isinstance(checkouts, dict) or checkouts.keys() != BRANCHES.keys():
-        raise ValueError("Expected four frozen SDK checkouts")
+        raise ValueError("Expected three frozen SDK checkouts")
     for sha in checkouts.values():
         commit_sha(sha)
 
@@ -254,16 +254,21 @@ def _project(root, pins, *, editable=None):
     expected = dict(pins)
     if editable:
         del expected[PLATFORM]
-    if app:
         del expected[PLUGIN]
-        config = tomllib.loads(project.read_text())["tool"]["uv"]["sources"]
+        config = tomllib.loads(project.read_text())
+        if "plugin-tests" in config.get("dependency-groups", {}):
+            raise ValueError(f"Legacy plugin-tests group remains in {project}")
+        raw_sources = config.get("tool", {}).get("uv", {}).get("sources", {})
         sources = {
             canonicalize_name(k): v
-            for k, v in config.items()
+            for k, v in raw_sources.items()
             if canonicalize_name(k) in pins
         }
-        if sources != {PLATFORM: {"path": editable, "editable": True}}:
-            raise ValueError(f"Unexpected application SDK source: {root}")
+        if app:
+            if sources != {PLATFORM: {"path": editable, "editable": True}}:
+                raise ValueError(f"Unexpected application SDK source: {root}")
+        elif sources:
+            raise ValueError(f"Unexpected SDK source override: {root}")
     else:
         if root.parent.name == "trainer":
             del expected[PLATFORM]
@@ -274,15 +279,12 @@ def _project(root, pins, *, editable=None):
         name = canonicalize_name(package["name"])
         if name in pins:
             if name == PLATFORM and local:
-                group = package["metadata"]["requires-dev"]["plugin-tests"]
-                if package["source"] != {"editable": local} or group != [
-                    {
-                        "name": PLUGIN,
-                        "extras": ["inference-runtime"],
-                        "specifier": f"=={pins[PLUGIN].version}",
-                    }
-                ]:
-                    raise ValueError(f"Stale plugin-tests lock in {root}")
+                if package["source"] != {
+                    "editable": local
+                } or "plugin-tests" in package.get("metadata", {}).get(
+                    "requires-dev", {}
+                ):
+                    raise ValueError(f"Unexpected platform SDK lock in {root}")
                 local = None
             elif name in expected:
                 pin = expected.pop(name)
@@ -431,11 +433,17 @@ def _test(workspace, record, name, work):
     inputs = record["inputs"]
     sdk_bundle.verify_sources(workspace, inputs, suite["sources"])
     versions = inputs["versions"]
+    has_consumer_locks = name not in {
+        "documentation",
+        "javascript",
+        "locks",
+        "distributions",
+    } and not name.startswith("protocol-")
     if name not in {"documentation", "javascript"}:
         wheels = _wheels(work, record)
     if name == "locks":
         _locks(workspace, wheels)
-    elif name not in {"documentation", "javascript"}:
+    elif has_consumer_locks:
         locks, pins = sdk_released.locked_inputs(workspace, name)
         for package, pin in pins.items():
             evidence._require(
@@ -460,7 +468,9 @@ def _test(workspace, record, name, work):
         sdk_released.phase_results(log, 0)
         if name == "javascript":
             _installed_npm(work, record)
-        elif (locks, pins) != sdk_released.locked_inputs(workspace, name):
+        elif has_consumer_locks and (locks, pins) != sdk_released.locked_inputs(
+            workspace, name
+        ):
             raise ValueError("SDK locks changed during regression")
 
 

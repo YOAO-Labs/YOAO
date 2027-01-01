@@ -1057,10 +1057,21 @@ def main(argv: list[str] | None = None) -> int:
                 "plugins",
                 "--extra",
                 "protocol",
-                "--group",
-                "plugin-tests",
             ],
             env={**env, "UV_PROJECT_ENVIRONMENT": str(sdk_venv)},
+        )
+        _run(
+            [
+                uv_bin,
+                "pip",
+                "install",
+                "--python",
+                str(sdk_venv / "bin" / "python"),
+                "--no-deps",
+                "-e",
+                str(REPO_ROOT / "packages" / "plugin-sdk-python"),
+            ],
+            env=env,
         )
 
     if not args.skip_js:

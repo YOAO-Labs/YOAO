@@ -10,9 +10,9 @@ import sdk_integration as sdk
 
 
 COORDINATOR = "f" * 40
-BASES = {"YOAO": "1", "Plugin-SDK": "2", "YOAO-Plugins": "3", "YOAO-Docs": "4"}
-HEADS = {"YOAO": "a", "Plugin-SDK": "b", "YOAO-Plugins": "c", "YOAO-Docs": "d"}
-NUMBERS = {"YOAO": 10, "Plugin-SDK": 20, "YOAO-Plugins": 30, "YOAO-Docs": 40}
+BASES = {"YOAO": "1", "YOAO-Plugins": "3", "YOAO-Docs": "4"}
+HEADS = {"YOAO": "a", "YOAO-Plugins": "c", "YOAO-Docs": "d"}
+NUMBERS = {"YOAO": 10, "YOAO-Plugins": 30, "YOAO-Docs": 40}
 
 
 def block(name="feature", **repos):
@@ -46,23 +46,20 @@ class Repositories:
                 "merged": False,
                 "merge_commit_sha": "0" * 40,
             }
-        for repo, path in [
-            ("YOAO", "packages/python-sdk/src/yoao/_version.py"),
-            ("Plugin-SDK", "packages/python/src/yoao_plugin_sdk/_version.py"),
+        for sha, version in [
+            (self.bases["YOAO"], "1.0.0"),
+            (HEADS["YOAO"] * 40, "1.1.0"),
         ]:
-            for sha, version in [
-                (self.bases[repo], "1.0.0"),
-                (HEADS[repo] * 40, "1.1.0"),
-            ]:
-                self.files[repo, f"{path}?ref={sha}"] = (
+            for path in (
+                "packages/python-sdk/src/yoao/_version.py",
+                "packages/plugin-sdk-python/src/yoao_plugin_sdk/_version.py",
+            ):
+                self.files["YOAO", f"{path}?ref={sha}"] = (
                     f'__version__ = "{version}"'.encode()
                 )
-                if repo == "Plugin-SDK":
-                    self.files[repo, f"packages/js/package.json?ref={sha}"] = (
-                        json.dumps(
-                            {"name": "@yoao/plugin-sdk", "version": version}
-                        ).encode()
-                    )
+            self.files["YOAO", f"packages/plugin-sdk-js/package.json?ref={sha}"] = (
+                json.dumps({"name": "@yoao/plugin-sdk", "version": version}).encode()
+            )
 
     def get(self, endpoint, *, accept=None):
         owner, repo, resource, query = endpoint.split("/", 3)
@@ -102,9 +99,11 @@ def data(monkeypatch):
     return repos
 
 
-def test_freezes_four_real_heads_not_synthetic_merges_and_reads_their_versions(data):
+def test_freezes_three_real_heads_not_synthetic_merges_and_reads_their_versions(data):
     snap = sdk.resolve(10, COORDINATOR)
     inputs = snap["inputs"]
+    assert inputs["schema_version"] == 2
+    assert inputs["policy_version"] == 2
     assert {r: rev["checkout_sha"] for r, rev in inputs["repositories"].items()} == {
         repo: sha * 40 for repo, sha in HEADS.items()
     }
@@ -122,11 +121,10 @@ def test_freezes_four_real_heads_not_synthetic_merges_and_reads_their_versions(d
 
 def test_issue_and_omitted_repos_use_current_defaults_not_links_or_comments(data):
     data.root = {"state": "open", "body": block()}
-    data.listings["Plugin-SDK"] = [{"number": 20, "body": "<!--\n" + block() + "\n-->"}]
-    data.listings["YOAO-Docs"] = [{"number": 40, "body": "Related: YOAO#10"}]
+    data.listings["YOAO-Docs"] = [{"number": 40, "body": "<!--\n" + block() + "\n-->"}]
     inputs = sdk.resolve(10, COORDINATOR)["inputs"]
     assert inputs["origin"] == "issue"
-    for repo in ("YOAO", "Plugin-SDK", "YOAO-Docs"):
+    for repo in ("YOAO", "YOAO-Docs"):
         assert inputs["repositories"][repo]["pr"] is None
         assert inputs["repositories"][repo]["checkout_sha"] == data.bases[repo]
     assert inputs["repositories"]["YOAO-Plugins"]["pr"] == 30
@@ -134,15 +132,16 @@ def test_issue_and_omitted_repos_use_current_defaults_not_links_or_comments(data
 
 
 def test_second_page_ambiguity_and_explicit_override(data):
-    data.listings["Plugin-SDK"].extend(
+    data.listings["YOAO-Plugins"].extend(
         {"number": n, "body": None} for n in range(100, 199)
     )
-    data.listings["Plugin-SDK"].append({"number": 21, "body": block()})
-    with pytest.raises(ValueError, match="20, 21"):
+    data.listings["YOAO-Plugins"].append({"number": 31, "body": block()})
+    with pytest.raises(ValueError, match="30, 31"):
         sdk.resolve(10, COORDINATOR)
-    data.root["body"] = block(**{"Plugin-SDK": 20})
+    data.root["body"] = block(**{"YOAO-Plugins": 30})
     assert (
-        sdk.resolve(10, COORDINATOR)["inputs"]["repositories"]["Plugin-SDK"]["pr"] == 20
+        sdk.resolve(10, COORDINATOR)["inputs"]["repositories"]["YOAO-Plugins"]["pr"]
+        == 30
     )
 
 
@@ -158,7 +157,8 @@ def test_second_active_group_cannot_claim_members(data, other):
     [
         block() + "\n" + block(),
         block(**{"Unknown": 3}),
-        block(**{"Plugin-SDK": -1}),
+        block(**{"Plugin-SDK": 20}),
+        block(**{"YOAO-Plugins": -1}),
         block(**{"YOAO-Docs": True}),
         block().replace("id: feature", "id: feature\n  id: other"),
         block().replace("id: feature", "id: feature\n  script: command"),
@@ -182,7 +182,7 @@ def test_malformed_declaration_only_blocks_matching_discovery(data):
 
 def test_changed_explicit_registration_requires_deliberate_rebinding(data):
     previous = sdk.resolve(10, COORDINATOR)["inputs"]
-    data.root["body"] = block(**{"Plugin-SDK": 21})
+    data.root["body"] = block(**{"YOAO-Plugins": 31})
     with pytest.raises(ValueError, match="declaration differs"):
         sdk.resolve(10, COORDINATOR, previous=previous)
 
@@ -227,34 +227,34 @@ def test_bound_member_cannot_silently_disappear_or_move(data, change):
 
 def test_registered_discovery_survives_squash_and_proves_ancestry(data):
     previous = sdk.resolve(10, COORDINATOR)["inputs"]
-    data.merge("Plugin-SDK")
+    data.merge("YOAO")
     merge = "5" * 40
-    data.prs["Plugin-SDK", 20]["merge_commit_sha"] = merge
-    key = ("Plugin-SDK", f"{merge}...{'2' * 40}?per_page=1")
+    data.prs["YOAO", 10]["merge_commit_sha"] = merge
+    key = ("YOAO", f"{merge}...{'1' * 40}?per_page=1")
     data.comparisons[key] = "6" * 40
     with pytest.raises(ValueError, match="not included"):
         sdk.resolve(10, COORDINATOR, previous=previous)
     data.comparisons[key] = merge
     after = sdk.resolve(10, COORDINATOR, previous=previous)["inputs"]
-    assert after["repositories"]["Plugin-SDK"] == {
-        "pr": 20,
-        "head_sha": "b" * 40,
+    assert after["repositories"]["YOAO"] == {
+        "pr": 10,
+        "head_sha": "a" * 40,
         "merge_sha": merge,
-        "base_ref": "main",
-        "checkout_sha": "2" * 40,
-        "base_sha": "2" * 40,
+        "base_ref": "dev",
+        "checkout_sha": "1" * 40,
+        "base_sha": "1" * 40,
     }
     assert after["versions"]["yoao-plugin-sdk"] == "1.0.0"
 
 
 def test_legacy_migration_never_overrides_active_declarations_or_open_prs(data):
-    migration = "sdk-integration:\n  id: old\n  repositories:\n    Plugin-SDK: 20\n    YOAO-Plugins: 30\n    YOAO-Docs: 40"
+    migration = "sdk-integration:\n  id: old\n  repositories:\n    YOAO-Plugins: 30\n    YOAO-Docs: 40"
     with pytest.raises(ValueError, match="without a declaration"):
         sdk.resolve(10, COORDINATOR, migration=migration)
     data.root.update(body="legacy links", state="closed")
-    for repo in ["YOAO", "Plugin-SDK", "YOAO-Docs"]:
+    for repo in ["YOAO", "YOAO-Docs"]:
         data.merge(repo)
-    with pytest.raises(ValueError, match="four merged"):
+    with pytest.raises(ValueError, match="three merged"):
         sdk.resolve(10, COORDINATOR, migration=migration)
     data.merge("YOAO-Plugins")
     snap = sdk.resolve(10, COORDINATOR, migration=migration)["inputs"]
@@ -277,7 +277,7 @@ def test_policy_pairing_and_coordinator_are_part_of_identity(data, monkeypatch):
     data.root["body"] = block(**{"YOAO-Docs": 40})
     assert sdk.resolve(10, COORDINATOR)["integration_digest"] != original
     data.root["body"] = block()
-    monkeypatch.setattr(sdk, "POLICY_VERSION", 2)
+    monkeypatch.setattr(sdk, "POLICY_VERSION", 3)
     assert sdk.resolve(10, COORDINATOR)["integration_digest"] != original
 
 

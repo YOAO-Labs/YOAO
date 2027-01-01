@@ -859,9 +859,6 @@ requires-dist = [
 ]
 provides-extras = ["protocol", "cli", "plugins", "streams", "test"]
 
-[package.metadata.requires-dev]
-plugin-tests = [{ name = "yoao-plugin-sdk", extras = ["inference-runtime"], specifier = "==0.4.0" }]
-
 [[package]]
 name = "yoao-server-core"
 version = "0.1.0"

@@ -7,7 +7,13 @@ import re
 
 import sdk_gate as gate
 import sdk_gate_state as store
-from sdk_integration import BRANCHES, commit_sha, digest
+from sdk_integration import (
+    BRANCHES,
+    POLICY_VERSION,
+    SCHEMA_VERSION,
+    commit_sha,
+    digest,
+)
 from sdk_native import verify_merged_reviews
 from sdk_registry import github, package_trees, releases
 
@@ -77,14 +83,17 @@ def _production(root, state):
         )
     if (
         _id(inputs["root"]) != root
+        or inputs.get("schema_version") != SCHEMA_VERSION
+        or inputs.get("policy_version") != POLICY_VERSION
         or state["invalid"] is not False
         or state.get("completed")
+        or state.get("retired")
         or (state.get("delivery") and mode != "refresh")
     ):
         raise ValueError("Expected an active SDK group eligible for this rollout")
     revisions = inputs["repositories"]
     if revisions.keys() != BRANCHES.keys():
-        raise ValueError("Expected all four SDK repositories")
+        raise ValueError("Expected all three SDK repositories")
     baselines = {name: commit_sha(rev["base_sha"]) for name, rev in revisions.items()}
     versions = inputs["versions"]
     if state.get("delivery") and state["delivery"]["versions"] != versions:
@@ -92,7 +101,6 @@ def _production(root, state):
     if (
         inputs["coordinator_sha"] != baselines["YOAO"]
         or baselines["YOAO"] != os.environ["GITHUB_SHA"]
-        or baselines["Plugin-SDK"] != os.environ["PLUGIN_SHA"]
         or baselines["YOAO-Plugins"] != os.environ["PLUGINS_SHA"]
         or versions
         != {

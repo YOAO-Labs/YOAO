@@ -20,8 +20,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import tomllib
-from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1178,25 +1176,6 @@ def matches_sdk_collection(collection: Path, observed: Counter) -> bool:
     return False
 
 
-def released_plugin_requirement() -> str:
-    with (SDK / "uv.lock").open("rb") as stream:
-        packages = tomllib.load(stream)["package"]
-    (plugin,) = [item for item in packages if item["name"] == "yoao-plugin-sdk"]
-    (wheel,) = plugin["wheels"]
-    url = urlsplit(wheel["url"])
-    expected = f"yoao_plugin_sdk-{plugin['version']}-py3-none-any.whl"
-    if (
-        plugin["source"] != {"registry": "https://pypi.org/simple"}
-        or url.scheme != "https"
-        or url.netloc != "files.pythonhosted.org"
-        or not url.path.endswith("/" + expected)
-        or url.fragment
-        or not re.fullmatch(r"sha256:[a-f0-9]{64}", wheel["hash"])
-    ):
-        raise ValueError("Expected a hash-locked Plugin-SDK wheel from PyPI")
-    return f"yoao-plugin-sdk[inference-runtime] @ {wheel['url']}#{wheel['hash'].replace(':', '=')}"
-
-
 def phase(name: str) -> None:
     if path := os.getenv("SDK_PHASE_LOG"):
         with open(path, "a") as log:
@@ -1210,19 +1189,8 @@ def main(reports: Path, candidates: Path | None, official=None) -> int:
         official[1].resolve(strict=True) / "packages/python-sdk" if official else SDK
     )
     supplied = official[0] if official else candidates
-    omitted = ()
-    if supplied is None:
-        plugin_requirement = released_plugin_requirement()
-    else:
+    if supplied is not None:
         supplied = supplied.resolve(strict=True)
-        (plugin_sdk_wheel,) = supplied.glob("yoao_plugin_sdk-*.whl")
-        plugin_requirement = f"{plugin_sdk_wheel}[inference-runtime]"
-        omitted = ("--no-emit-package", "yoao-plugin-sdk")
-        with plugin_sdk_wheel.open("rb") as blob:
-            digest = hashlib.file_digest(blob, "sha256").hexdigest()
-        (reports / "plugin-sdk.sha256").write_text(
-            f"{digest}  {plugin_sdk_wheel.name}\n", encoding="utf-8"
-        )
     with tempfile.TemporaryDirectory(prefix="yoao-sdk-tests-") as temporary:
         work = Path(temporary).resolve()
         if work.is_relative_to(source.parents[1]):
@@ -1236,6 +1204,7 @@ def main(reports: Path, candidates: Path | None, official=None) -> int:
             subprocess.run(args, cwd=cwd, env=env, check=True)
 
         if supplied is None:
+            dist.mkdir(parents=True, exist_ok=True)
             run(
                 "uv",
                 "build",
@@ -1246,16 +1215,35 @@ def main(reports: Path, candidates: Path | None, official=None) -> int:
                 dist,
                 source,
             )
+            run(
+                "uv",
+                "build",
+                "--no-sources",
+                "--python",
+                sys.executable,
+                "--out-dir",
+                dist,
+                PLUGIN_PY_SDK,
+            )
         (sdk_wheel,) = dist.glob("yoao_sdk-*.whl")
+        (plugin_sdk_wheel,) = dist.glob("yoao_plugin_sdk-*.whl")
+        plugin_requirement = f"{plugin_sdk_wheel}[inference-runtime]"
         artifacts = [sdk_wheel]
+        plugin_artifacts = [plugin_sdk_wheel]
         if not official:
             (sdk_sdist,) = dist.glob("yoao_sdk-*.tar.gz")
             artifacts.insert(0, sdk_sdist)
-        with (reports / "distributions.sha256").open("w") as sums:
-            for artifact in artifacts:
-                with artifact.open("rb") as blob:
-                    digest = hashlib.file_digest(blob, "sha256").hexdigest()
-                print(f"{digest}  {artifact.name}", file=sums)
+        if supplied is None:
+            (plugin_sdk_sdist,) = dist.glob("yoao_plugin_sdk-*.tar.gz")
+            plugin_artifacts.insert(0, plugin_sdk_sdist)
+        with (reports / "distributions.sha256").open("w", encoding="utf-8") as sums:
+            for artifact in (
+                [*artifacts, *plugin_artifacts] if supplied is None else artifacts
+            ):
+                print(f"{_sha256(artifact)}  {artifact.name}", file=sums)
+        with (reports / "plugin-sdk.sha256").open("w", encoding="utf-8") as sums:
+            for artifact in plugin_artifacts:
+                print(f"{_sha256(artifact)}  {artifact.name}", file=sums)
         run("uv", "venv", "--python", sys.executable, python.parent.parent)
         constraints = work / "constraints.txt"
         run(
@@ -1266,9 +1254,8 @@ def main(reports: Path, candidates: Path | None, official=None) -> int:
             source,
             "--locked",
             "--all-extras",
-            "--group",
-            "plugin-tests",
-            *omitted,
+            "--no-emit-package",
+            "yoao-plugin-sdk",
             "--no-emit-local",
             "--no-hashes",
             "--output-file",
@@ -1409,22 +1396,22 @@ if __name__ == "__main__":
         help="Test verified PyPI wheels against a frozen YOAO checkout without building",
     )
     supplied.add_argument(
-        "--monorepo-plugin-sdk",
+        "--plugin-sdk",
         action="store_true",
         help="Build and offline-verify monorepo yoao-sdk, yoao-plugin-sdk, and @yoao/plugin-sdk artifacts",
     )
     parser.add_argument(
         "--target-python",
         default=None,
-        help="Target Python version or executable for --monorepo-plugin-sdk verification",
+        help="Target Python version or executable for --plugin-sdk verification",
     )
     parser.add_argument(
         "--run-js",
         action="store_true",
-        help="Run @yoao/plugin-sdk outside-checkout tarball tests during --monorepo-plugin-sdk",
+        help="Run @yoao/plugin-sdk outside-checkout tarball tests during --plugin-sdk",
     )
     args = parser.parse_args()
-    if args.monorepo_plugin_sdk:
+    if args.plugin_sdk:
         raise SystemExit(
             run_monorepo_plugin_sdk(
                 args.reports,

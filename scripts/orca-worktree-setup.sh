@@ -10,7 +10,7 @@ fi
 
 yoao_third_party_base_url="${YOAO_THIRD_PARTY_GIT_BASE_URL:-https://github.com/YOAO-Labs}"
 yoao_third_party_base_url="${yoao_third_party_base_url%/}"
-yoao_third_party_repos=(YOAO-Docs YOAO-Plugins Plugin-SDK)
+yoao_third_party_repos=(YOAO-Docs YOAO-Plugins)
 yoao_third_party_staging=""
 
 cleanup_yoao_third_party_staging() {
@@ -79,6 +79,7 @@ local_only_paths=(
   apps/tui/node_modules
   apps/web/node_modules
   packages/api-types/node_modules
+  packages/plugin-sdk-js/node_modules
   apps/api/.venv
   packages/python-sdk/.venv
   apps/web/src/api/generated
@@ -110,7 +111,8 @@ pnpm install --frozen-lockfile
 
 bash scripts/ensure-api-vendor.sh
 UV_PROJECT_ENVIRONMENT="$PWD/apps/api/.venv" uv sync --project apps/api --locked --extra test
-UV_PROJECT_ENVIRONMENT="$PWD/packages/python-sdk/.venv" uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol --group plugin-tests
+UV_PROJECT_ENVIRONMENT="$PWD/packages/python-sdk/.venv" uv sync --project packages/python-sdk --locked --extra test --extra plugins --extra protocol
+uv pip install --python "$PWD/packages/python-sdk/.venv/bin/python" --no-deps -e "$PWD/packages/plugin-sdk-python"
 pnpm codegen
 
 for repo in "${yoao_third_party_repos[@]}"; do

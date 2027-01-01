@@ -21,8 +21,6 @@ def group(monkeypatch):
 
 def locks():
     return {
-        "distributions": {"yoao-plugin-sdk": "1.1.0"},
-        "protocol-310": {"yoao-sdk": "1.1.0"},
         "public-python": {"yoao-sdk": "1.1.0", "yoao-plugin-sdk": "1.1.0"},
         "public-javascript": {"@yoao/plugin-sdk": "1.1.0"},
     }
@@ -75,52 +73,54 @@ def controller(group, monkeypatch):
 def test_single_push_revokes_siblings_before_dispatch_and_aba_cannot_reuse_a(
     group, controller
 ):
-    rev = group["repositories"]["Plugin-SDK"]
+    rev = group["repositories"]["YOAO-Plugins"]
     rev.update(head_sha="e" * 40, checkout_sha="e" * 40)
     controller.sync()
     assert set(controller.events[:-2]) == {
-        ("cancelled", "Plugin-SDK", "b" * 40),
-        ("in_progress", "Plugin-SDK", "e" * 40),
+        ("cancelled", "YOAO-Plugins", "c" * 40),
+        ("in_progress", "YOAO-Plugins", "e" * 40),
         ("in_progress", "YOAO", "a" * 40),
-        ("in_progress", "YOAO-Plugins", "c" * 40),
         ("in_progress", "YOAO-Docs", "d" * 40),
     }
     assert controller.events[-2:] == [("stop", 100), ("start", 10)]
     controller.events.clear()
-    rev.update(head_sha="b" * 40, checkout_sha="b" * 40)
+    rev.update(head_sha="c" * 40, checkout_sha="c" * 40)
     controller.sync()
-    assert ("cancelled", "Plugin-SDK", "e" * 40) in controller.events[:-2]
-    assert ("in_progress", "Plugin-SDK", "b" * 40) in controller.events[:-2]
-    assert ("in_progress", "Plugin-SDK", "e" * 40) not in controller.events
+    assert ("cancelled", "YOAO-Plugins", "e" * 40) in controller.events[:-2]
+    assert ("in_progress", "YOAO-Plugins", "c" * 40) in controller.events[:-2]
+    assert ("in_progress", "YOAO-Plugins", "e" * 40) not in controller.events
     assert controller.events[-2:] == [("stop", 102), ("start", 10)]
     assert controller.record[1]["run"] == 103
     assert controller.record[1]["generation"] == 3
     controller.events.clear()
     controller.sync()
-    assert [e[0] for e in controller.events] == ["success"] * 4
+    assert [e[0] for e in controller.events] == ["success"] * 3
 
 
 def test_merged_source_and_intermediate_head_do_not_wait_for_new_run(group, controller):
     group["repositories"]["YOAO"]["merge_sha"] = "9" * 40
-    group["repositories"]["Plugin-SDK"].update(head_sha="e" * 40, checkout_sha="e" * 40)
+    group["repositories"]["YOAO-Plugins"].update(
+        head_sha="e" * 40, checkout_sha="e" * 40
+    )
     gate.reconcile(
         10,
         controller.record,
-        {("YOAO", "a" * 40), ("Plugin-SDK", "b" * 40), ("Plugin-SDK", "f" * 40)},
+        {("YOAO", "a" * 40), ("YOAO-Plugins", "c" * 40), ("YOAO-Plugins", "f" * 40)},
     )
     assert {event[1:] for event in controller.events if event[0] == "in_progress"} == {
-        ("Plugin-SDK", "e" * 40),
-        ("YOAO-Plugins", "c" * 40),
+        ("YOAO-Plugins", "e" * 40),
         ("YOAO-Docs", "d" * 40),
     }
     assert ("cancelled", "YOAO", "a" * 40) in controller.events
-    assert ("cancelled", "Plugin-SDK", "f" * 40) in controller.events
+    assert ("cancelled", "YOAO-Plugins", "f" * 40) in controller.events
 
 
 def test_cancellation_failure_blocks_dispatch_and_retries_from_previous_registration(
     controller, group, monkeypatch
 ):
-    group["repositories"]["Plugin-SDK"].update(head_sha="e" * 40, checkout_sha="e" * 40)
+    group["repositories"]["YOAO-Plugins"].update(
+        head_sha="e" * 40, checkout_sha="e" * 40
+    )
     check = store.check
 
     def denied(repo, sha, key, status, message):
@@ -132,20 +132,20 @@ def test_cancellation_failure_blocks_dispatch_and_retries_from_previous_registra
     with pytest.raises(RuntimeError, match="cannot update check"):
         controller.sync()
     assert not any(event[0] == "start" for event in controller.events)
-    assert ("failure", "Plugin-SDK", "e" * 40) in controller.events
-    previous = controller.record[1]["inputs"]["repositories"]["Plugin-SDK"]
-    assert previous["head_sha"] == "b" * 40
+    assert ("failure", "YOAO-Plugins", "e" * 40) in controller.events
+    previous = controller.record[1]["inputs"]["repositories"]["YOAO-Plugins"]
+    assert previous["head_sha"] == "c" * 40
     monkeypatch.setattr(store, "check", check)
     controller.events.clear()
     controller.sync()
-    assert ("cancelled", "Plugin-SDK", "b" * 40) in controller.events
+    assert ("cancelled", "YOAO-Plugins", "c" * 40) in controller.events
     assert controller.events[-1] == ("start", 10)
 
 
 def test_missed_force_push_and_base_movement_revoke_a_matching_digest(group):
     old = gate.registration(None, deepcopy(group), {})
     assert (
-        gate.registration(old, group, {"Plugin-SDK": ["forced-back"]})["generation"]
+        gate.registration(old, group, {"YOAO-Plugins": ["forced-back"]})["generation"]
         == 2
     )
     group["repositories"]["YOAO-Docs"]["base_sha"] = "9" * 40
@@ -164,7 +164,7 @@ def test_native_ci_wait_is_pending_only_for_the_current_healthy_pr(
         controller.events.clear()
         controller.native = evidence.assess()
         controller.sync()
-        assert [event[0] for event in controller.events] == [status] * 4
+        assert [event[0] for event in controller.events] == [status] * 3
 
     for status in ("requested", "queued", "pending", "waiting", "in_progress"):
         evidence.run.update(status=status, conclusion=None)
@@ -187,11 +187,11 @@ def test_native_ci_wait_is_pending_only_for_the_current_healthy_pr(
 def test_review_revocation_and_recovery_reuse_exact_artifacts(controller):
     controller.native["YOAO-Plugins"] = ["Approval dismissed"]
     controller.sync()
-    assert [e[0] for e in controller.events] == ["failure"] * 4
+    assert [e[0] for e in controller.events] == ["failure"] * 3
     controller.events.clear()
     controller.native["YOAO-Plugins"] = []
     controller.sync()
-    assert [e[0] for e in controller.events] == ["success"] * 4
+    assert [e[0] for e in controller.events] == ["success"] * 3
     assert controller.record[1]["run"] == 100
 
 
@@ -243,15 +243,15 @@ def test_closed_or_removed_registration_does_not_become_unrelated(
     with pytest.raises(ValueError, match="closed"):
         controller.sync()
     assert controller.record[1]["invalid"]
-    assert [e[0] for e in controller.events] == ["failure"] * 4 + ["stop"]
+    assert [e[0] for e in controller.events] == ["failure"] * 3 + ["stop"]
     monkeypatch.setattr(gate, "open_records", lambda repo: [(10, None)])
     monkeypatch.setattr(
         store,
         "pages",
-        lambda url: [pull(20, "Plugin-SDK", "f")] if "/Plugin-SDK/" in url else [],
+        lambda url: [pull(30, "YOAO-Plugins", "f")] if "/YOAO-Plugins/" in url else [],
     )
     groups, conflicts, ordinary, orphan = gate.discover({10: controller.record})
-    assert ("Plugin-SDK", "f" * 40) in groups[10]
+    assert ("YOAO-Plugins", "f" * 40) in groups[10]
     assert not conflicts and not ordinary and not orphan
 
 
@@ -276,16 +276,16 @@ def test_registration_needs_a_trusted_author_and_revokes_initial_heads(
     monkeypatch.setattr(store, "pr_index_issue", lambda: 41)
     gate.reconcile(10, None, set())
     assert controller.record[1]["generation"] == 1
-    assert [event[0] for event in controller.events] == ["in_progress"] * 4 + ["start"]
+    assert [event[0] for event in controller.events] == ["in_progress"] * 3 + ["start"]
 
 
 def test_lock_marker_is_not_a_second_group_or_an_ordinary_pr(monkeypatch):
     monkeypatch.setattr(gate, "open_records", lambda repo: [])
-    rows = [pull(88, "Plugin-SDK", "a", "<!-- sdk-rollout-root:10 -->")]
+    rows = [pull(88, "YOAO-Plugins", "a", "<!-- sdk-rollout-root:10 -->")]
     monkeypatch.setattr(
-        store, "pages", lambda endpoint: rows if "Plugin-SDK" in endpoint else []
+        store, "pages", lambda endpoint: rows if "YOAO-Plugins" in endpoint else []
     )
-    assert gate.discover({}) == ({}, set(), set(), {("Plugin-SDK", "a" * 40)})
+    assert gate.discover({}) == ({}, set(), set(), {("YOAO-Plugins", "a" * 40)})
 
 
 def test_ordinary_pr_never_triggers_candidates_and_malformed_or_fork_is_not_success(
@@ -323,7 +323,7 @@ def test_two_independent_groups_cannot_claim_each_others_heads(monkeypatch):
     assert gate.discover({})[1] == {10, 11}
 
 
-def test_providers_land_in_order_but_red_consumer_and_old_public_pins_block(group):
+def test_sole_provider_lands_first_while_red_consumer_and_old_public_pins_block(group):
     native = {repo: [] for repo in gate.BRANCHES}
     native["YOAO-Plugins"] = ["Required check failed"]
     group["versions"] = {name: "1.2.0" for name in group["versions"]}
@@ -336,13 +336,11 @@ def test_providers_land_in_order_but_red_consumer_and_old_public_pins_block(grou
     native["YOAO-Plugins"] = []
     assert statuses(locks()) == {
         "YOAO": "success",
-        "Plugin-SDK": "in_progress",
         "YOAO-Plugins": "in_progress",
         "YOAO-Docs": "in_progress",
     }
     group["repositories"]["YOAO"]["merge_sha"] = "8" * 40
     assert statuses(locks()) == {
-        "Plugin-SDK": "success",
         "YOAO-Plugins": "in_progress",
         "YOAO-Docs": "in_progress",
     }
@@ -365,12 +363,12 @@ def test_publication_wait_keeps_the_check_open_until_locks_catch_up(
     controller.events.clear()
     controller.native["YOAO"] = ["Approval dismissed"]
     controller.sync()
-    assert [status for status, *_ in controller.events] == ["failure"] * 4
+    assert [status for status, *_ in controller.events] == ["failure"] * 3
     controller.events.clear()
     controller.native["YOAO"] = []
     pins["public-python"]["yoao-sdk"] = "1.1.0"
     controller.sync()
-    assert [status for status, *_ in controller.events] == ["success"] * 4
+    assert [status for status, *_ in controller.events] == ["success"] * 3
 
 
 def test_read_only_gate_still_blocks_while_waiting_for_public_locks(
@@ -387,16 +385,25 @@ def test_read_only_gate_still_blocks_while_waiting_for_public_locks(
     assert not controller.events
 
 
-def test_same_version_cannot_hide_different_contract_sources(group, monkeypatch):
+@pytest.mark.parametrize(
+    "changed_pkg", ["python-sdk", "plugin-sdk-python", "plugin-sdk-js"]
+)
+def test_same_version_cannot_hide_different_contract_sources(
+    group, monkeypatch, changed_pkg
+):
     def trees(endpoint):
-        return [
-            {
-                "name": key,
-                "type": "dir",
-                "sha": ("b" if "refs/tags" in endpoint else "c") * 40,
-            }
-            for key in ("src", "contracts")
-        ]
+        dirs = {
+            "python-sdk": ("src", "contracts"),
+            "plugin-sdk-python": ("src",),
+            "plugin-sdk-js": ("src", "examples"),
+        }
+        pkg = endpoint.split("packages/", 1)[1].split("?", 1)[0]
+        sha = (
+            ("b" if "refs/tags" in endpoint else "c") * 40
+            if pkg == changed_pkg
+            else "a" * 40
+        )
+        return [{"name": key, "type": "dir", "sha": sha} for key in dirs[pkg]]
 
     monkeypatch.setattr(gate, "github", trees)
     with pytest.raises(ValueError, match="published version"):
@@ -482,7 +489,7 @@ def test_pr_index_uses_an_app_issue_and_stays_bound_across_generations(
     issues.append({**issues[-1], "number": 42})
     with pytest.raises(ValueError, match="Multiple"):
         store.pr_index_issue()
-    group["repositories"]["Plugin-SDK"]["head_sha"] = "e" * 40
+    group["repositories"]["YOAO-Plugins"]["head_sha"] = "e" * 40
     next_state = gate.registration(state, group, {})
     store.save(comment, next_state)
     assert store.current(next_state) == (51, next_state)
@@ -565,12 +572,12 @@ def test_superseding_only_finishes_a_pending_check_owned_by_this_group(
 
     monkeypatch.setattr(store, "write", write)
     for _ in range(2):
-        store.check("Plugin-SDK", "b" * 40, "10:superseded", "cancelled", "Replaced")
+        store.check("YOAO-Plugins", "c" * 40, "10:superseded", "cancelled", "Replaced")
     if previous != ("10:1:100:1", "in_progress", None):
         assert not writes
         return
     [(method, path, payload)] = writes
-    assert (method, path) == ("PATCH", "YOAO-Labs/Plugin-SDK/check-runs/91")
+    assert (method, path) == ("PATCH", "YOAO-Labs/YOAO-Plugins/check-runs/91")
     assert payload["status"] == "completed"
     assert payload["conclusion"] == "cancelled"
     assert payload["external_id"] == "10:1:100:1"
@@ -657,3 +664,69 @@ def test_controller_rejects_missing_credentials_and_unprotected_branches(monkeyp
     monkeypatch.setenv("GITHUB_REF_PROTECTED", "false")
     with pytest.raises(ValueError, match="protected"):
         gate.reconcile_all()
+
+
+@pytest.mark.parametrize("terminal_field", ["completed", "retired"])
+def test_historical_signed_v1_terminal_states_are_ignored_without_scheduling(
+    group, controller, monkeypatch, terminal_field
+):
+    legacy = deepcopy(group)
+    legacy["schema_version"] = 1
+    legacy["policy_version"] = 1
+    legacy["repositories"]["Plugin-SDK"] = {
+        "pr": 20,
+        "base_ref": "main",
+        "base_sha": "2" * 40,
+        "head_sha": "b" * 40,
+        "merge_sha": "2" * 40,
+        "checkout_sha": "2" * 40,
+    }
+    state = {
+        **gate.registration(None, legacy, {}),
+        "run": 50,
+        "attempt": 1,
+        terminal_field: {"reason": "archived"},
+    }
+    monkeypatch.setattr(store, "pages", lambda endpoint: [])
+    monkeypatch.setattr(gate, "open_records", lambda repo: [(10, block())])
+    groups, conflicts, ordinary, orphan = gate.discover({10: (11, state)})
+    assert not groups and not conflicts and not ordinary and not orphan
+    gate.reconcile(10, (11, state), set())
+    assert not controller.events
+
+
+@pytest.mark.parametrize("case", ["active-v1", "unknown-schema"])
+def test_active_legacy_or_unknown_schema_blocks_and_never_becomes_unrelated(
+    group, controller, monkeypatch, case
+):
+    legacy = deepcopy(group)
+    if case == "active-v1":
+        legacy["schema_version"] = 1
+        legacy["policy_version"] = 1
+        legacy["repositories"]["Plugin-SDK"] = {
+            "pr": 20,
+            "base_ref": "main",
+            "base_sha": "2" * 40,
+            "head_sha": "b" * 40,
+            "merge_sha": None,
+            "checkout_sha": "b" * 40,
+        }
+    else:
+        legacy["schema_version"] = 99
+    state = {
+        **gate.registration(None, legacy, {}),
+        "run": 50,
+        "attempt": 1,
+    }
+    rows = [pull(30, "YOAO-Plugins", "c")]
+    monkeypatch.setattr(
+        store, "pages", lambda url: rows if "/YOAO-Plugins/" in url else []
+    )
+    monkeypatch.setattr(gate, "open_records", lambda repo: [])
+    groups, conflicts, ordinary, orphan = gate.discover({10: (11, state)})
+    assert 10 in groups
+    assert ("YOAO-Plugins", "c" * 40) in groups[10]
+    assert not ordinary and not orphan
+    with pytest.raises(ValueError, match="legacy or unsupported"):
+        gate.reconcile(10, (11, state), groups[10])
+    assert ("failure", "YOAO-Plugins", "c" * 40) in controller.events

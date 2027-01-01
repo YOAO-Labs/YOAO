@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["PyYAML==6.0.3"]
+# dependencies = ["PyYAML==6.0.3", "packaging==25.0"]
 # ///
 
 import argparse
@@ -14,17 +14,23 @@ import subprocess
 import yaml
 
 from sdk_registry import github
-from sdk_version import VERSION_FILE, version_literal
+from sdk_version import (
+    PLUGIN_JS_PACKAGE,
+    PLUGIN_PY_VERSION_FILE,
+    VERSION_FILE,
+    version_literal,
+)
 
 
 BRANCHES = {
     "YOAO": "dev",
-    "Plugin-SDK": "main",
     "YOAO-Plugins": "main",
     "YOAO-Docs": "main",
 }
+LEGACY_BRANCHES = frozenset({"YOAO", "Plugin-SDK", "YOAO-Plugins", "YOAO-Docs"})
 DOWNSTREAM = BRANCHES.keys() - {"YOAO"}
-POLICY_VERSION = 1
+SCHEMA_VERSION = 2
+POLICY_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -53,7 +59,7 @@ def parse_declaration(source: str) -> Declaration:
         raise ValueError("Expected a lowercase kebab-case sdk-integration.id")
     repos = group.get("repositories", {})
     if not isinstance(repos, dict) or repos.keys() - DOWNSTREAM:
-        raise ValueError("Only Plugin-SDK, YOAO-Plugins and YOAO-Docs may be paired")
+        raise ValueError("Only YOAO-Plugins and YOAO-Docs may be paired")
     numbers = {}
     for repo, number in repos.items():
         if not isinstance(number, str) or not re.fullmatch("[1-9][0-9]*", number):
@@ -194,14 +200,12 @@ def versions(revisions):
     def python_version(repo, path):
         return version_literal(source(repo, path), path)
 
-    js = json.loads(source("Plugin-SDK", "packages/js/package.json"))
+    js = json.loads(source("YOAO", PLUGIN_JS_PACKAGE))
     if js["name"] != "@yoao/plugin-sdk":
         raise ValueError("Unexpected Plugin-SDK npm package")
     packages = {
         "yoao-sdk": python_version("YOAO", VERSION_FILE),
-        "yoao-plugin-sdk": python_version(
-            "Plugin-SDK", "packages/python/src/yoao_plugin_sdk/_version.py"
-        ),
+        "yoao-plugin-sdk": python_version("YOAO", PLUGIN_PY_VERSION_FILE),
         "@yoao/plugin-sdk": js["version"],
     }
     if not all(isinstance(v, str) and v for v in packages.values()):
@@ -225,7 +229,7 @@ def resolve(root, coordinator_sha, *, previous=None, migration=None):
             raise ValueError("Migration requires a merged PR without a declaration")
         group = parse_declaration(migration)
         if group.repositories.keys() != DOWNSTREAM:
-            raise ValueError("Migration requires all three downstream PRs")
+            raise ValueError("Migration requires both downstream PRs")
     if group is None:
         raise ValueError(f"YOAO#{root}: missing sdk-integration declaration")
 
@@ -241,9 +245,9 @@ def resolve(root, coordinator_sha, *, previous=None, migration=None):
         repo: revision(repo, members.get(repo), group) for repo in sorted(BRANCHES)
     }
     if migration is not None and not all(r["merge_sha"] for r in revisions.values()):
-        raise ValueError("Migration requires four merged PRs")
+        raise ValueError("Migration requires three merged PRs")
     inputs = {
-        "schema_version": 1,
+        "schema_version": SCHEMA_VERSION,
         "policy_version": POLICY_VERSION,
         "coordinator_sha": commit_sha(coordinator_sha),
         "root": root,
@@ -262,7 +266,8 @@ def read_snapshot(path):
     if digest(inputs) != snapshot["integration_digest"]:
         raise ValueError(f"{path}: snapshot digest mismatch")
     if (
-        inputs["schema_version"] != 1
+        inputs.get("schema_version") != SCHEMA_VERSION
+        or inputs.get("policy_version") != POLICY_VERSION
         or inputs["repositories"].keys() != BRANCHES.keys()
     ):
         raise ValueError(f"{path}: unsupported snapshot schema or repository set")

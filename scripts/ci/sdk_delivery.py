@@ -27,7 +27,10 @@ def latest(index):
     roots = {
         root
         for root, (_, state) in index.items()
-        if state["run"] and not state["invalid"] and not state.get("completed")
+        if store.is_current_schema(state)
+        and state["run"]
+        and not state["invalid"]
+        and not store.is_terminal(state)
     }
     found = {}
     if not roots:
@@ -56,41 +59,19 @@ def latest(index):
 
 
 def _verify_package_trees(trees, versions):
-    if not isinstance(trees, dict):
+    if not isinstance(trees, dict) or trees.keys() != versions.keys():
         raise ValueError("Invalid SDK handoff package trees")
-    if trees.keys() == versions.keys():
-        for entry in trees.values():
-            if (
-                not isinstance(entry, dict)
-                or entry.keys() != {"repo", "path", "sha"}
-                or not isinstance(entry["repo"], str)
-                or not re.fullmatch(
-                    r"YOAO-Labs/[A-Za-z0-9][A-Za-z0-9_.-]*", entry["repo"]
-                )
-                or not isinstance(entry["path"], str)
-                or not re.fullmatch(
-                    r"packages/[A-Za-z0-9][A-Za-z0-9_.-]*", entry["path"]
-                )
-                or not isinstance(entry["sha"], str)
-                or not re.fullmatch(r"[0-9a-f]{40}", entry["sha"])
-            ):
-                raise ValueError("Invalid SDK handoff package trees")
-        return
-    if trees.keys() == {"YOAO", "Plugin-SDK"}:
-        expected = {"YOAO": {"python-sdk"}, "Plugin-SDK": {"python", "js"}}
-        for repo, dirs in expected.items():
-            entry = trees[repo]
-            if (
-                not isinstance(entry, dict)
-                or entry.keys() != dirs
-                or any(
-                    not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
-                    for sha in entry.values()
-                )
-            ):
-                raise ValueError("Invalid SDK handoff package trees")
-        return
-    raise ValueError("Invalid SDK handoff package trees")
+    for entry in trees.values():
+        if (
+            not isinstance(entry, dict)
+            or entry.keys() != {"repo", "path", "sha"}
+            or entry["repo"] != store.ROOT
+            or not isinstance(entry["path"], str)
+            or not re.fullmatch(r"packages/[A-Za-z0-9][A-Za-z0-9_.-]*", entry["path"])
+            or not isinstance(entry["sha"], str)
+            or not re.fullmatch(r"[0-9a-f]{40}", entry["sha"])
+        ):
+            raise ValueError("Invalid SDK handoff package trees")
 
 
 def receive(state, run):

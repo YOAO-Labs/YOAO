@@ -1,12 +1,9 @@
 name: Stage SDK dependencies
-description: Resolve the SDK pair and test all downstream locks in disposable checkouts.
+description: Resolve the SDK pair and test YOAO-Plugins locks in disposable checkouts.
 inputs:
   preview:
     required: true
     description: Build from source instead of consuming verified public wheels
-  plugin-sha:
-    default: ""
-    description: Plugin-SDK commit, or the current main for an initial preview
   plugins-sha:
     default: ""
     description: YOAO-Plugins commit, or the current main for an initial preview
@@ -15,19 +12,11 @@ outputs:
     value: ${{ steps.stage.outputs.sdk_version }}
   plugin-version:
     value: ${{ steps.stage.outputs.plugin_version }}
-  plugin-sha:
-    value: ${{ steps.stage.outputs.plugin_sha }}
   plugins-sha:
     value: ${{ steps.stage.outputs.plugins_sha }}
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@v4
-      with:
-        repository: YOAO-Labs/Plugin-SDK
-        path: Plugin-SDK
-        ref: ${{ inputs.plugin-sha || 'main' }}
-        persist-credentials: false
     - uses: actions/checkout@v4
       with:
         repository: YOAO-Labs/YOAO-Plugins

@@ -209,7 +209,6 @@ def test_accepts_plan_verdict_and_unpaired_baselines_without_fabricated_reviews(
     root.jobs[2]["conclusion"] = "skipped"
     assert root.assess() == {
         "YOAO": [],
-        "Plugin-SDK": [],
         "YOAO-Plugins": [],
         "YOAO-Docs": [],
     }
@@ -608,20 +607,8 @@ def test_plugins_must_pass_python_trainer_and_format_adapter(facts):
     assert any("plugin-format-adapter.yml" in b for b in blockers)
 
 
-def test_one_missing_plugin_sdk_matrix_combination_blocks(facts):
-    repo = "Plugin-SDK"
-    facts.merged(repo)
-    names = ["JS SDK Node 20"] + [
-        f"Python SDK {job} ({version})"
-        for job in (
-            "core matrix",
-            "mask utilities matrix",
-            "inference and contract artifacts",
-        )
-        for version in ("3.10", "3.11", "3.12")
-    ]
-    facts.workflow(repo, "sdk-verify.yml", names[:-1])
-    assert names[-1] in facts.assess()[repo][0]
+def test_legacy_plugin_sdk_repo_is_excluded_from_native_workflows():
+    assert set(native.WORKFLOWS) == {"YOAO", "YOAO-Plugins", "YOAO-Docs"}
 
 
 def test_downstream_checkout_not_just_head_or_current_pr_association(facts):

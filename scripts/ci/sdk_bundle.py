@@ -12,14 +12,27 @@ from packaging.requirements import Requirement
 from packaging.version import Version
 import yaml
 
-from sdk_integration import BRANCHES, digest, head, read_snapshot
+from sdk_integration import BRANCHES, SCHEMA_VERSION, digest, head, read_snapshot
 from sdk_pins import PLUGIN_SDK, SDK, read_pins, sha256
 from sdk_stage import build_candidates
 
 
 JS = "@yoao/plugin-sdk"
 MANIFEST = "sdk-manifest.json"
-CODE = ["YOAO", "Plugin-SDK", "YOAO-Plugins"]
+CODE = ["YOAO", "YOAO-Plugins"]
+
+
+def plugin_python_versions(registry_path: Path) -> list[str]:
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    versions = registry.get("plugin_sdk_python_versions")
+    if (
+        not isinstance(versions, list)
+        or not all(isinstance(v, str) and re.fullmatch(r"3\.\d+", v) for v in versions)
+        or not {"3.10", "3.11", "3.12"}.issubset(versions)
+        or len(set(versions)) != len(versions)
+    ):
+        raise ValueError("Incomplete Plugin-SDK Python matrix")
+    return versions
 
 
 def suites(workspace):
@@ -45,13 +58,10 @@ def suites(workspace):
 
     add("distributions", "YOAO", "3.11")
     add("locks", "YOAO", "3.12", sources=CODE, submodules=True)
-    sdk = jobs("Plugin-SDK", "sdk-verify.yml")
-    versions = sdk["python-inference-artifacts"]["strategy"]["matrix"]["python-version"]
-    if not {"3.10", "3.11", "3.12"}.issubset(versions):
-        raise ValueError("Incomplete Plugin-SDK Python matrix")
+    versions = plugin_python_versions(workspace / "YOAO/scripts/ci/test-suites.json")
     for version in versions:
-        add("protocol-" + version.replace(".", ""), "Plugin-SDK", version)
-    add("javascript", "Plugin-SDK", "3.12", node="20")
+        add("protocol-" + version.replace(".", ""), "YOAO", version)
+    add("javascript", "YOAO", "3.12", node="20")
     for workflow in ("plugin-python.yml", "plugin-trainer.yml"):
         for name, job in jobs("YOAO-Plugins", workflow).items():
             (python,) = [
@@ -173,7 +183,7 @@ def execution():
 
 def binding(inputs, *, track="candidate"):
     return {
-        "schema_version": 1,
+        "schema_version": SCHEMA_VERSION,
         "root": inputs["root"],
         "integration_digest": digest(inputs),
         "track": track,
@@ -277,7 +287,7 @@ def main():
         print(json.dumps(suites(workspace), separators=(",", ":")))
         return
     if args.action == "build":
-        verify_sources(workspace, inputs, ("YOAO", "Plugin-SDK"))
+        verify_sources(workspace, inputs, ("YOAO",))
         build_candidates(workspace, bundle)
         print(seal(bundle, inputs))
         return

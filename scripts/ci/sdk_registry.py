@@ -1,7 +1,9 @@
 import argparse
 import base64
 from dataclasses import dataclass
+from email.parser import BytesHeaderParser
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,10 @@ import time
 import tomllib
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
+from zipfile import ZipFile
+
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 from sdk_version import (
     platform_published_tree_fingerprint,
@@ -23,6 +29,7 @@ from sdk_version import (
 
 REQUIRED_NPM_FILES = frozenset({"src", "README.md", "README.zh-CN.md", "LICENSE"})
 ALLOWED_NPM_FILES = REQUIRED_NPM_FILES | frozenset({"examples"})
+HISTORICAL_PLUGIN_MAX = (0, 4, 0)
 
 
 @dataclass(frozen=True)
@@ -57,7 +64,7 @@ class Release:
 
 
 def releases(
-    versions: dict, baselines: dict, *, monorepo: bool = False
+    versions: dict, baselines: dict, *, monorepo: bool = True
 ) -> tuple[Release, Release]:
     sdk, plugin = versions["yoao-sdk"], versions["yoao-plugin-sdk"]
     if versions["@yoao/plugin-sdk"] != plugin or not all(
@@ -65,51 +72,44 @@ def releases(
         for version in (sdk, plugin)
     ):
         raise ValueError("SDK versions must be matching stable X.Y.Z releases")
-    required_repos = ("YOAO",) if monorepo else ("YOAO", "Plugin-SDK")
-    for repo in required_repos:
-        if not re.fullmatch(r"[a-f0-9]{40}", baselines[repo]):
+    if not monorepo:
+        raise ValueError("Legacy four-repository SDK releases are no longer supported")
+    plugin_core = tuple(int(part) for part in plugin.split("."))
+    if plugin_core <= HISTORICAL_PLUGIN_MAX:
+        raise ValueError(
+            f"Historical Plugin-SDK version {plugin} cannot be published or reused from YOAO"
+        )
+    yoao_sha = baselines["YOAO"]
+    sdk_sha = baselines.get("yoao-sdk", yoao_sha)
+    plugin_sha = baselines.get("yoao-plugin-sdk", yoao_sha)
+    for sha in (yoao_sha, sdk_sha, plugin_sha):
+        if not re.fullmatch(r"[a-f0-9]{40}", sha):
             raise ValueError("Expected a full lowercase commit SHA")
     platform = Release(
         repo="YOAO-Labs/YOAO",
         package="yoao-sdk",
         version=sdk,
-        sha=baselines["YOAO"],
+        sha=sdk_sha,
         tag=f"sdk-v{sdk}",
         artifacts=(("yoao-sdk", "packages/python-sdk"),),
         target="pypi",
         release_input="create_github_release",
         workflow="sdk-publish.yml",
     )
-    if monorepo:
-        plugin_release = Release(
-            repo="YOAO-Labs/YOAO",
-            package="yoao-plugin-sdk",
-            version=plugin,
-            sha=baselines["YOAO"],
-            tag=f"plugin-sdk-v{plugin}",
-            artifacts=(
-                ("yoao-plugin-sdk", "packages/plugin-sdk-python"),
-                ("@yoao/plugin-sdk", "packages/plugin-sdk-js"),
-            ),
-            target="pypi-and-npm",
-            release_input="create_github_release",
-            workflow="plugin-publish.yml",
-        )
-    else:
-        plugin_release = Release(
-            repo="YOAO-Labs/Plugin-SDK",
-            package="yoao-plugin-sdk",
-            version=plugin,
-            sha=baselines["Plugin-SDK"],
-            tag=f"v{plugin}",
-            artifacts=(
-                ("yoao-plugin-sdk", "packages/python"),
-                ("@yoao/plugin-sdk", "packages/js"),
-            ),
-            target="pypi-and-npm",
-            release_input="publish_github_release",
-            workflow="sdk-publish.yml",
-        )
+    plugin_release = Release(
+        repo="YOAO-Labs/YOAO",
+        package="yoao-plugin-sdk",
+        version=plugin,
+        sha=plugin_sha,
+        tag=f"plugin-sdk-v{plugin}",
+        artifacts=(
+            ("yoao-plugin-sdk", "packages/plugin-sdk-python"),
+            ("@yoao/plugin-sdk", "packages/plugin-sdk-js"),
+        ),
+        target="pypi-and-npm",
+        release_input="create_github_release",
+        workflow="plugin-publish.yml",
+    )
     return (platform, plugin_release)
 
 
@@ -547,9 +547,83 @@ def _verify_handoff(path: Path) -> None:
     )
 
 
+def check_protocol_wheel(wheel_bytes: bytes, platform_version: str) -> None:
+    target = Version(platform_version)
+    with ZipFile(BytesIO(wheel_bytes)) as archive:
+        (path,) = [
+            name for name in archive.namelist() if name.endswith(".dist-info/METADATA")
+        ]
+        metadata = BytesHeaderParser().parsebytes(archive.read(path))
+    requirements = [Requirement(raw) for raw in metadata.get_all("Requires-Dist", [])]
+    for extra in ("inference", "inference-runtime"):
+        selected = [
+            req
+            for req in requirements
+            if req.name == "yoao-sdk"
+            and (not req.marker or req.marker.evaluate({"extra": extra}))
+        ]
+        if (
+            len(selected) != 1
+            or "protocol" not in selected[0].extras
+            or selected[0].url
+            or target not in selected[0].specifier
+        ):
+            raise RuntimeError(
+                f"yoao-plugin-sdk[{extra}] does not accept yoao-sdk[protocol]=={platform_version}"
+            )
+
+
+def check_protocol_pyproject(release: Release, platform_version: str) -> None:
+    target = Version(platform_version)
+    py_path = dict(release.artifacts)["yoao-plugin-sdk"]
+    content = github(
+        f"{release.repo}/contents/{py_path}/pyproject.toml?ref={release.sha}",
+        accept="application/vnd.github.raw+json",
+    )
+    project = tomllib.loads(content.decode("utf-8"))
+    optional = project.get("project", {}).get("optional-dependencies", {})
+    for extra in ("inference", "inference-runtime"):
+        specs = optional.get(extra, [])
+        selected = [
+            Requirement(raw)
+            for raw in specs
+            if isinstance(raw, str) and Requirement(raw).name == "yoao-sdk"
+        ]
+        if (
+            len(selected) != 1
+            or "protocol" not in selected[0].extras
+            or selected[0].url
+            or target not in selected[0].specifier
+        ):
+            raise RuntimeError(
+                f"{py_path} [{extra}] does not accept yoao-sdk[protocol]=={platform_version}"
+            )
+
+
+def wait_for_pypi_simple(release: Release, expected_sha256: str) -> None:
+    url = f"https://pypi.org/simple/{release.package}/"
+    marker = f"{release.wheel}#sha256={expected_sha256}".encode("ascii")
+    for delay in (5, 10, 20, 30, 60):
+        try:
+            body = download(url)
+        except Missing:
+            body = b""
+        if marker in body:
+            return
+        print(
+            f"Waiting {delay}s for {release.wheel} to appear on PyPI simple index",
+            flush=True,
+        )
+        time.sleep(delay)
+    if marker not in download(url):
+        raise RuntimeError(
+            f"{release.wheel} did not appear on {url} with sha256 {expected_sha256}"
+        )
+
+
 def dispatch(release: Release, branch: str) -> None:
     if not os.environ.get("GH_TOKEN"):
-        raise RuntimeError("Set GH_TOKEN to dispatch sdk-publish.yml")
+        raise RuntimeError(f"Set GH_TOKEN to dispatch {release.workflow}")
     probes = [
         (github, f"{release.repo}/git/ref/tags/{release.tag}"),
         (download, release.pypi),
@@ -602,11 +676,7 @@ def dispatch(release: Release, branch: str) -> None:
     )
 
 
-def verified_release(
-    release: Release, *, publish: bool = False, handoff: Path | None = None
-) -> tuple[bytes, dict]:
-    if handoff:
-        _verify_handoff(handoff)
+def _release_metadata(release: Release) -> tuple[str, dict | None]:
     repository = github(release.repo)
     branch = "dev" if release.repo == "YOAO-Labs/YOAO" else "main"
     if repository["visibility"] != "public" or repository["default_branch"] != branch:
@@ -615,31 +685,94 @@ def verified_release(
         )
     endpoint = f"{release.repo}/releases/tags/{release.tag}"
     try:
-        metadata = github(endpoint)
+        return branch, github(endpoint)
     except Missing:
-        if not publish:
-            raise
-    else:
+        return branch, None
+
+
+def _verified_release(
+    release: Release, *, publish: bool = False, handoff: Path | None = None
+) -> tuple[bytes, dict, bool]:
+    if handoff:
+        _verify_handoff(handoff)
+    branch, metadata = _release_metadata(release)
+    endpoint = f"{release.repo}/releases/tags/{release.tag}"
+    if metadata is not None:
         head = _head(release, branch)
         if handoff and head != release.sha:
             raise RuntimeError(f"{release.repo}: default head moved after approval")
-        return verify(release, metadata, reuse_head=head)
+        wheel, evidence = verify(release, metadata, reuse_head=head)
+        return wheel, evidence, False
+    if not publish:
+        raise Missing(f"Not found: {endpoint}")
 
     dispatch(release, branch)
     for delay in (5, 15, 30, 60):
         try:
-            return verify(release, github(endpoint))
+            wheel, evidence = verify(release, github(endpoint))
+            return wheel, evidence, True
         except Missing as exc:
             print(f"{exc}; waiting {delay}s for publication to propagate", flush=True)
             time.sleep(delay)
-    return verify(release, github(endpoint))
+    wheel, evidence = verify(release, github(endpoint))
+    return wheel, evidence, True
+
+
+def verified_release(
+    release: Release, *, publish: bool = False, handoff: Path | None = None
+) -> tuple[bytes, dict]:
+    wheel, evidence, _ = _verified_release(release, publish=publish, handoff=handoff)
+    return wheel, evidence
+
+
+def resolve_pair(
+    platform: Release,
+    plugin: Release,
+    *,
+    publish: bool = False,
+    handoff: Path | None = None,
+) -> tuple[dict[Release, bytes], dict[str, str]]:
+    if publish:
+        _, platform_meta = _release_metadata(platform)
+        _, plugin_meta = _release_metadata(plugin)
+        if platform_meta is None and plugin_meta is not None:
+            plugin_wheel, plugin_evidence, _ = _verified_release(
+                plugin, publish=False, handoff=handoff
+            )
+            check_protocol_wheel(plugin_wheel, platform.version)
+            platform_wheel, platform_evidence, _ = _verified_release(
+                platform, publish=True, handoff=handoff
+            )
+            checksums = {
+                **{pkg: row["sha256"] for pkg, row in platform_evidence.items()},
+                **{pkg: row["sha256"] for pkg, row in plugin_evidence.items()},
+            }
+            return {platform: platform_wheel, plugin: plugin_wheel}, checksums
+        if plugin_meta is None:
+            check_protocol_pyproject(plugin, platform.version)
+    platform_wheel, platform_evidence, platform_published = _verified_release(
+        platform, publish=publish, handoff=handoff
+    )
+    if publish and platform_published:
+        wait_for_pypi_simple(platform, platform_evidence[platform.package]["sha256"])
+    plugin_wheel, plugin_evidence, _ = _verified_release(
+        plugin, publish=publish, handoff=handoff
+    )
+    check_protocol_wheel(plugin_wheel, platform.version)
+    checksums = {
+        **{pkg: row["sha256"] for pkg, row in platform_evidence.items()},
+        **{pkg: row["sha256"] for pkg, row in plugin_evidence.items()},
+    }
+    return {platform: platform_wheel, plugin: plugin_wheel}, checksums
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    for sdk in ("sdk", "plugin"):
-        parser.add_argument(f"--{sdk}-version", required=True)
-        parser.add_argument(f"--{sdk}-sha", required=True)
+    parser.add_argument("--sdk-version", required=True)
+    parser.add_argument("--plugin-version", required=True)
+    parser.add_argument("--sdk-sha", required=True)
+    parser.add_argument("--released-sdk-sha", default="")
+    parser.add_argument("--released-plugin-sha", default="")
     parser.add_argument("--wheels", type=Path, required=True)
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--handoff", type=Path)
@@ -648,50 +781,54 @@ def main(argv: list[str] | None = None) -> int:
     if args.handoff and (
         os.environ.get("MODE") != ("publish" if args.publish else "refresh")
         or args.sdk_sha != os.environ.get("GITHUB_SHA")
-        or args.plugin_sha != os.environ.get("PLUGIN_SHA")
+        or args.released_sdk_sha
+        or args.released_plugin_sha
         or args.sdk_version != os.environ.get("SDK_VERSION")
         or args.plugin_version != os.environ.get("PLUGIN_VERSION")
     ):
         parser.error(
             "Grouped releases must use the approved versions and default heads"
         )
+    baselines = {"YOAO": args.sdk_sha}
+    if args.released_sdk_sha:
+        baselines["yoao-sdk"] = args.released_sdk_sha
+    if args.released_plugin_sha:
+        baselines["yoao-plugin-sdk"] = args.released_plugin_sha
     try:
-        pair = releases(
+        platform, plugin = releases(
             {
                 "yoao-sdk": args.sdk_version,
                 "yoao-plugin-sdk": args.plugin_version,
                 "@yoao/plugin-sdk": args.plugin_version,
             },
-            {"YOAO": args.sdk_sha, "Plugin-SDK": args.plugin_sha},
+            baselines,
         )
     except ValueError as exc:
         parser.error(str(exc))
     args.wheels.mkdir(parents=True, exist_ok=True)
-    checksums = {}
     with tempfile.TemporaryDirectory(dir=args.wheels) as staging:
-        for release in pair:
-            try:
-                wheel, evidence = verified_release(
-                    release, publish=args.publish, handoff=args.handoff
-                )
-            except (
-                RuntimeError,
-                OSError,
-                ValueError,
-                KeyError,
-                subprocess.CalledProcessError,
-            ) as exc:
-                print(f"{release.repo} {release.tag}: {exc}", file=sys.stderr)
-                return 1
+        try:
+            wheels, checksums = resolve_pair(
+                platform, plugin, publish=args.publish, handoff=args.handoff
+            )
+        except (
+            RuntimeError,
+            OSError,
+            ValueError,
+            KeyError,
+            subprocess.CalledProcessError,
+        ) as exc:
+            print(f"{platform.repo}: {exc}", file=sys.stderr)
+            return 1
+        for release, wheel in wheels.items():
             (Path(staging) / release.wheel).write_bytes(wheel)
-            checksums.update({pkg: row["sha256"] for pkg, row in evidence.items()})
             print(
                 f"Verified {release.repo} {release.tag} for {release.sha}", flush=True
             )
         if args.receipt:
             with args.receipt.open("x", encoding="utf-8") as receipt:
                 print(json.dumps(checksums, sort_keys=True), file=receipt)
-        for release in pair:
+        for release in (platform, plugin):
             (Path(staging) / release.wheel).replace(args.wheels / release.wheel)
     return 0
 

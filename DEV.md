@@ -20,7 +20,7 @@
 - Web：`pnpm test`、`pnpm typecheck`（首次先跑 `pnpm codegen`）。
 - 桌面端：`pnpm --dir apps/desktop test`、`cargo test --manifest-path native/Cargo.toml`（运行时打包见 [`apps/desktop/README.md`](apps/desktop/README.md)）。
 - 后端集成：`pnpm dev:worktree -- exec --mode test -- sh -c 'cd apps/api && .venv/bin/python -m pytest tests/...'`。
-- SDK 分发与专项：`python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"`；nuScenes 导出在 `apps/api` 运行 `uv run --locked python -m scripts.qualify_nuscenes_export`；大点云 LOD 构建运行 `uv run --locked python -m app.cli.build_point_cloud_lod <pcd> --expected-sha256 "$SHA" --output-dir <dir>`（默认阈值 500 万点，只读挂载至 `POINT_CLOUD_LOD_DIR`）。
+- SDK 分发与专项：`python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"` 与 `python3.11 scripts/ci/test-sdk-distributions.py --plugin-sdk --target-python 3.12 --run-js "$(mktemp -d)/sdk-reports"`；nuScenes 导出在 `apps/api` 运行 `uv run --locked python -m scripts.qualify_nuscenes_export`；大点云 LOD 构建运行 `uv run --locked python -m app.cli.build_point_cloud_lod <pcd> --expected-sha256 "$SHA" --output-dir <dir>`（默认阈值 500 万点，只读挂载至 `POINT_CLOUD_LOD_DIR`）。
 - 浏览器 E2E：`pnpm dev:worktree -- exec --mode e2e -- pnpm test:e2e`（专项见 [Playwright 运行说明](apps/web/e2e/README.md)）。
 - 契约与迁移：API 变更运行 `pnpm openapi:export` 与 `pnpm codegen`；数据库变更见[迁移基线](apps/api/alembic/README.md)与 [Alembic 迁移指南](https://yoao-labs.github.io/YOAO-Docs/dev/how-to/add-migration)。
 

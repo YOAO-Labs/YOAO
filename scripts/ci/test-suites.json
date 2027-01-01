@@ -81,7 +81,7 @@
     {
       "paths": ["packages/plugin-sdk-python/tests"],
       "owner": "Plugin SDK Python and JS distributions",
-      "selection_source": "ci.yml plugin-sdk-pytest (scripts/ci/test-sdk-distributions.py --monorepo-plugin-sdk)",
+      "selection_source": "ci.yml plugin-sdk-pytest (scripts/ci/test-sdk-distributions.py --plugin-sdk)",
       "resources": "offline outside-checkout wheel, sdist and npm tarball installs across Python 3.10/3.11/3.12 and Node 20",
       "skip_policy": "no skipped core, mask, inference or JS sandbox cases; not a GPU qualification"
     },

@@ -76,9 +76,6 @@ yoao = ["_operation_catalog.generated.json", "AGENT_GUIDE.md"]
 [tool.setuptools.dynamic]
 version = { attr = "yoao._version.__version__" }
 
-[dependency-groups]
-plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.4.0"]
-
 [tool.uv]
 cache-keys = [
     { file = "pyproject.toml" },

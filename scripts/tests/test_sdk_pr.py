@@ -8,18 +8,17 @@ import sdk_registry
 
 
 VERSIONS = {
-    "yoao-sdk": "0.21.0",
-    "yoao-plugin-sdk": "0.2.0",
-    "@yoao/plugin-sdk": "0.2.0",
+    "yoao-sdk": "0.24.0",
+    "yoao-plugin-sdk": "0.5.0",
+    "@yoao/plugin-sdk": "0.5.0",
 }
-BRANCH = "automation/sdk-0.21.0-0.2.0"
+BRANCH = "automation/sdk-0.24.0-0.5.0"
 BASES = {
     "YOAO": "1" * 40,
-    "Plugin-SDK": "2" * 40,
     "YOAO-Plugins": "3" * 40,
     "YOAO-Docs": "4" * 40,
 }
-PROTOCOL = "scripts/protocol-requirements.lock"
+PLUGIN_LOCK = "scripts/plugin-sdk-requirements.lock"
 TRAINER = "plugins/trainer/ultralytics-yolo"
 LOCK = f"{TRAINER}/uv.lock"
 MANIFEST = f"{TRAINER}/manifest.json"
@@ -38,14 +37,6 @@ def manifest(lock):
 
 def baseline_files():
     return {
-        "YOAO": {
-            "packages/python-sdk/pyproject.toml": '[dependency-groups]\nplugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.2.0"]',
-            "packages/python-sdk/uv.lock": "platform锁\n",
-            "apps/api/uv.lock": "api\n",
-            "apps/inference/uv.lock": "inference\n",
-            "apps/training-executor/uv.lock": "training\n",
-        },
-        "Plugin-SDK": {PROTOCOL: f"yoao-sdk==0.21.0 --hash=sha256:{'f' * 64}\n"},
         "YOAO-Plugins": {
             "plugins/inference/example/pyproject.toml": "inference",
             "plugins/inference/example/uv.lock": "inference lock",
@@ -54,8 +45,8 @@ def baseline_files():
             MANIFEST: manifest("old"),
             DOCKERFILE: f"FROM trusted\nLABEL io.yoao.plugin.manifest='{manifest('old')}'\n",
             "catalog-index.json": "[]",
-            "scripts/first-party-requirements.lock": f"yoao-plugin-sdk==0.2.0 --hash=sha256:{'e' * 64}\nyoao-sdk==0.21.0 --hash=sha256:{'f' * 64}\n",
-            "scripts/plugin-sdk-requirements.lock": f"yoao-plugin-sdk==0.2.0 --hash=sha256:{'e' * 64}\n",
+            "scripts/first-party-requirements.lock": f"yoao-plugin-sdk==0.5.0 --hash=sha256:{'e' * 64}\nyoao-sdk==0.24.0 --hash=sha256:{'f' * 64}\n",
+            PLUGIN_LOCK: f"yoao-plugin-sdk==0.5.0 --hash=sha256:{'e' * 64}\n",
         },
     }
 
@@ -170,9 +161,9 @@ def repos(monkeypatch):
     return service
 
 
-def protocol(root=None):
+def plugins_update(root=None):
     return sdk_pr.propose(
-        "Plugin-SDK", BASES["Plugin-SDK"], {PROTOCOL: "updated"}, VERSIONS, root
+        "YOAO-Plugins", BASES["YOAO-Plugins"], {PLUGIN_LOCK: "updated"}, VERSIONS, root
     )
 
 
@@ -185,23 +176,23 @@ def test_replay_reuses_branch_after_interrupted_creation(repos, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(sdk_registry, "github", fail_after_branch)
         with pytest.raises(RuntimeError, match="interrupted"):
-            protocol()
-    result = protocol()
-    assert protocol() == result
+            plugins_update()
+    result = plugins_update()
+    assert plugins_update() == result
     assert result == {
-        "base_sha": BASES["Plugin-SDK"],
+        "base_sha": BASES["YOAO-Plugins"],
         "versions": VERSIONS,
-        "files": {PROTOCOL: digest("updated")},
+        "files": {PLUGIN_LOCK: digest("updated")},
         "status": "proposed",
         "pr": 21,
-        "url": "https://github.com/YOAO-Labs/Plugin-SDK/pull/21",
-        "head_sha": repos.branches["Plugin-SDK"],
+        "url": "https://github.com/YOAO-Labs/YOAO-Plugins/pull/21",
+        "head_sha": repos.branches["YOAO-Plugins"],
     }
-    assert "sdk-rollout-root:" not in repos.pulls["Plugin-SDK"]["body"]
+    assert "sdk-rollout-root:" not in repos.pulls["YOAO-Plugins"]["body"]
     assert len(repos.commits) == len(repos.pulls) == len(repos.branches) == 1
     repos.commits[result["head_sha"]]["tree"]["sha"] = "maintainer-edit"
     with pytest.raises(ValueError, match="overwrite"):
-        protocol()
+        plugins_update()
 
 
 @pytest.mark.parametrize(
@@ -209,19 +200,19 @@ def test_replay_reuses_branch_after_interrupted_creation(repos, monkeypatch):
     ["marker", "root", "fork", "retarget", "head", "parent", "missing", "closed"],
 )
 def test_replay_cannot_adopt_another_update_or_recreate_a_closed_one(repos, change):
-    result = protocol(root=123)
-    pull = repos.pulls["Plugin-SDK"]
+    result = plugins_update(root=123)
+    pull = repos.pulls["YOAO-Plugins"]
     lines = pull["body"].splitlines()
     assert "<!-- sdk-rollout-root:123 -->" in lines
     assert "https://github.com/YOAO-Labs/YOAO/issues/123" in pull["body"]
     assert "sdk-integration" not in pull["body"]
-    assert protocol(root=123) == result
+    assert plugins_update(root=123) == result
     if change == "marker":
         pull["body"] = "\n".join(lines[:-1])
     elif change == "root":
         pull["body"] = pull["body"].replace("123", "1234")
     elif change == "fork":
-        pull["head"]["repo"]["full_name"] = "elsewhere/Plugin-SDK"
+        pull["head"]["repo"]["full_name"] = "elsewhere/YOAO-Plugins"
     elif change == "retarget":
         pull["base"]["ref"] = "dev"
     elif change == "head":
@@ -234,10 +225,10 @@ def test_replay_cannot_adopt_another_update_or_recreate_a_closed_one(repos, chan
             pull["state"] = "closed"
     repos.writes.clear()
     with pytest.raises(ValueError):
-        protocol(root=123)
+        plugins_update(root=123)
     assert (
-        not repos.branches.get("Plugin-SDK")
-        or repos.branches["Plugin-SDK"] == result["head_sha"]
+        not repos.branches.get("YOAO-Plugins")
+        or repos.branches["YOAO-Plugins"] == result["head_sha"]
     )
     assert all(path == "git/trees" for _, path in repos.writes)
 
@@ -271,23 +262,20 @@ def test_rejects_generated_workflow_dockerfile_or_non_text_before_access(monkeyp
     monkeypatch.setattr(sdk_registry, "github", unexpected_request)
     for repo, files in (
         ("YOAO-Plugins", {DOCKERFILE: "RUN unexpected"}),
-        ("YOAO", {".github/workflows/ci.yml": "bad"}),
-        ("Plugin-SDK", {PROTOCOL: None}),
+        ("YOAO-Plugins", {".github/workflows/plugin-python.yml": "bad"}),
+        ("YOAO-Plugins", {PLUGIN_LOCK: None}),
     ):
         with pytest.raises(ValueError, match="Unexpected"):
             sdk_pr.propose(repo, BASES[repo], files, VERSIONS)
+    for legacy_repo in ("YOAO", "Plugin-SDK"):
+        assert legacy_repo not in sdk_pr.TARGETS
 
 
 @pytest.fixture
 def cli(tmp_path, monkeypatch):
     monkeypatch.setenv("SDK_VERSION", VERSIONS["yoao-sdk"])
     monkeypatch.setenv("PLUGIN_VERSION", VERSIONS["yoao-plugin-sdk"])
-    for repo, variable in (
-        ("YOAO", "SDK_SHA"),
-        ("Plugin-SDK", "PLUGIN_SHA"),
-        ("YOAO-Plugins", "PLUGINS_SHA"),
-    ):
-        monkeypatch.setenv(variable, BASES[repo])
+    monkeypatch.setenv("PLUGINS_SHA", BASES["YOAO-Plugins"])
     receipt = tmp_path / "receipt.json"
 
     def run(**updates):
@@ -303,7 +291,9 @@ def cli(tmp_path, monkeypatch):
 
 def test_empty_and_identical_inputs_fingerprint_live_full_lock_inventory(repos, cli):
     original = baseline_files()
-    result = cli(**{"Plugin-SDK": original["Plugin-SDK"]})
+    result = cli(
+        **{"YOAO-Plugins": {PLUGIN_LOCK: original["YOAO-Plugins"][PLUGIN_LOCK]}}
+    )
     assert result == {
         repo: {
             "base_sha": BASES[repo],
@@ -322,15 +312,14 @@ def test_empty_and_identical_inputs_fingerprint_live_full_lock_inventory(repos, 
 
 
 @pytest.mark.parametrize(
-    "repo,path",
+    "path",
     [
-        ("YOAO", "packages/python-sdk/pyproject.toml"),
-        ("Plugin-SDK", PROTOCOL),
-        ("YOAO-Plugins", "scripts/first-party-requirements.lock"),
+        "scripts/first-party-requirements.lock",
+        PLUGIN_LOCK,
     ],
 )
-def test_empty_upload_cannot_attest_stale_public_pins(repos, cli, repo, path):
-    files = repos.files[BASES[repo]]
+def test_empty_upload_cannot_attest_stale_public_pins(repos, cli, path):
+    files = repos.files[BASES["YOAO-Plugins"]]
     files[path] = files[path].replace("==0.", "==1.")
     with pytest.raises(ValueError, match="target"):
         cli()
@@ -339,7 +328,7 @@ def test_empty_upload_cannot_attest_stale_public_pins(repos, cli, repo, path):
 
 def test_cli_receipt_covers_only_actual_changes_including_derived_label(repos, cli):
     updated = {LOCK: "new", MANIFEST: manifest("new"), "catalog-index.json": "[]"}
-    result = cli(**{"YOAO-Plugins": updated, "YOAO": {"apps/api/uv.lock": "新锁\n"}})
+    result = cli(**{"YOAO-Plugins": updated})
     assert result["YOAO-Plugins"]["files"] == {
         LOCK: digest("new"),
         MANIFEST: digest(manifest("new")),
@@ -347,16 +336,14 @@ def test_cli_receipt_covers_only_actual_changes_including_derived_label(repos, c
             f"FROM trusted\nLABEL io.yoao.plugin.manifest='{manifest('new')}'\n"
         ),
     }
-    assert result["YOAO"]["files"] == {"apps/api/uv.lock": digest("新锁\n")}
-    assert result["Plugin-SDK"]["status"] == "already_current"
-    assert repos.pulls.keys() == {"YOAO", "YOAO-Plugins"}
+    assert repos.pulls.keys() == {"YOAO-Plugins"}
 
 
 @pytest.mark.parametrize("when", ["before", "writing", "after"])
 def test_default_advance_blocks_receipt_and_partial_retry_can_reuse_pr(
     repos, cli, tmp_path, monkeypatch, when
 ):
-    update = {"YOAO": {"apps/api/uv.lock": "new"}}
+    update = {"YOAO-Plugins": {PLUGIN_LOCK: "new"}}
     if when == "before":
         repos.bases["YOAO-Plugins"] = "f" * 40
 
@@ -365,7 +352,7 @@ def test_default_advance_blocks_receipt_and_partial_retry_can_reuse_pr(
         if (when == "writing" and endpoint.endswith("/git/commits")) or (
             when == "after" and endpoint.endswith("/pulls")
         ):
-            repos.bases["YOAO"] = "e" * 40
+            repos.bases["YOAO-Plugins"] = "e" * 40
         return response
 
     with monkeypatch.context() as patch:
@@ -375,6 +362,6 @@ def test_default_advance_blocks_receipt_and_partial_retry_can_reuse_pr(
     assert not (tmp_path / "receipt.json").exists()
     if when == "after":
         repos.bases = BASES.copy()
-        assert cli(**update)["YOAO"]["pr"] == 21
+        assert cli(**update)["YOAO-Plugins"]["pr"] == 21
     else:
         assert not repos.branches and not repos.pulls

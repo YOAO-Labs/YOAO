@@ -231,7 +231,7 @@ def verify(
 ) -> dict[str, dict]:
     members(updates, versions)
     if not isinstance(baselines, dict) or baselines.keys() != BRANCHES.keys():
-        raise ValueError("Expected baselines for all four SDK repositories")
+        raise ValueError("Expected baselines for all three SDK repositories")
     for sha in baselines.values():
         commit_sha(sha)
     pair = sdk_pr.version_pair(versions)

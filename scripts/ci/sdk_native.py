@@ -14,18 +14,6 @@ ACTIONS_APP = 15368
 ACTIONS_BOT = 41898282
 WORKFLOWS = {
     "YOAO": {"ci.yml": {"Plan", "Verdict"}},
-    "Plugin-SDK": {
-        "sdk-verify.yml": {"JS SDK Node 20"}
-        | {
-            f"Python SDK {job} ({version})"
-            for job in (
-                "core matrix",
-                "mask utilities matrix",
-                "inference and contract artifacts",
-            )
-            for version in ("3.10", "3.11", "3.12")
-        }
-    },
     "YOAO-Plugins": {
         "plugin-python.yml": {
             "Verify uv source contract",
@@ -483,7 +471,7 @@ def assess(inputs) -> dict[str, list[str]]:
     try:
         revisions = inputs["repositories"]
         if revisions.keys() != BRANCHES.keys():
-            raise ValueError("Expected all four repository revisions")
+            raise ValueError("Expected all three repository revisions")
         for repo in BRANCHES:
             try:
                 result[repo] = _member(repo, revisions[repo])

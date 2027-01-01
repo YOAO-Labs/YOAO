@@ -15,9 +15,7 @@ from test_sdk_integration import NUMBERS, Repositories, block
 class Group:
     def __init__(self):
         self.repos = Repositories()
-        self.repos.root["body"] = block(**{"Plugin-SDK": 20})
         self.repos.merge("YOAO")
-        self.repos.merge("Plugin-SDK")
         self.history = {"YOAO-Plugins": ["event-1"], "YOAO-Docs": []}
         self.latest = {"run_attempt": 2, "status": "completed", "conclusion": "success"}
         self.native = {repo: [] for repo in integration.BRANCHES}
@@ -30,8 +28,11 @@ class Group:
         }
         self.defaults = integration.BRANCHES.copy()
         self.trees = {
-            "YOAO": {"python-sdk": "a" * 40},
-            "Plugin-SDK": {"js": "b" * 40, "python": "c" * 40},
+            "YOAO": {
+                "python-sdk": "a" * 40,
+                "plugin-sdk-python": "c" * 40,
+                "plugin-sdk-js": "b" * 40,
+            }
         }
         self.records = []
 
@@ -79,8 +80,6 @@ class Group:
         return {
             "public-python": {"yoao-sdk": "0.9.0", "yoao-plugin-sdk": "0.9.0"},
             "public-javascript": {"@yoao/plugin-sdk": "0.9.0"},
-            "distributions": {"yoao-plugin-sdk": "0.9.0"},
-            "protocol-310": {"yoao-sdk": "0.9.0"},
         }
 
 
@@ -97,7 +96,6 @@ def group(monkeypatch):
         "GITHUB_REF_PROTECTED": "true",
         "GITHUB_EVENT_NAME": "workflow_dispatch",
         "GITHUB_SHA": group.repos.bases["YOAO"],
-        "PLUGIN_SHA": group.repos.bases["Plugin-SDK"],
         "PLUGINS_SHA": group.repos.bases["YOAO-Plugins"],
         "SDK_VERSION": "1.0.0",
         "PLUGIN_VERSION": "1.0.0",
@@ -135,13 +133,13 @@ def test_freeze_binds_approved_defaults_separately_from_open_consumers(
             "sha": "a" * 40,
         },
         "yoao-plugin-sdk": {
-            "repo": "YOAO-Labs/Plugin-SDK",
-            "path": "packages/python",
+            "repo": "YOAO-Labs/YOAO",
+            "path": "packages/plugin-sdk-python",
             "sha": "c" * 40,
         },
         "@yoao/plugin-sdk": {
-            "repo": "YOAO-Labs/Plugin-SDK",
-            "path": "packages/js",
+            "repo": "YOAO-Labs/YOAO",
+            "path": "packages/plugin-sdk-js",
             "sha": "b" * 40,
         },
     }
@@ -187,16 +185,14 @@ def test_issue_root_and_unchanged_providers_use_only_default_sources(group):
     group.repos.root = {"state": "open", "body": block()}
     group.register()
     frozen = handoff.freeze(10)
-    for repo in ("YOAO", "Plugin-SDK"):
-        assert frozen["inputs"]["repositories"][repo]["pr"] is None
-        assert frozen["baselines"][repo] == group.repos.bases[repo]
+    assert frozen["inputs"]["repositories"]["YOAO"]["pr"] is None
+    assert frozen["baselines"]["YOAO"] == group.repos.bases["YOAO"]
 
 
-@pytest.mark.parametrize("repo", ["YOAO", "Plugin-SDK"])
-def test_provider_must_land_even_if_its_head_matches_the_baseline(group, repo):
-    pr = group.repos.prs[repo, NUMBERS[repo]]
+def test_provider_must_land_even_if_its_head_matches_the_baseline(group):
+    pr = group.repos.prs["YOAO", NUMBERS["YOAO"]]
     pr.update(state="open", merged=False)
-    pr["head"]["sha"] = group.repos.bases[repo]
+    pr["head"]["sha"] = group.repos.bases["YOAO"]
     group.register()
     with pytest.raises(ValueError, match="merge the provider"):
         handoff.freeze(10)
@@ -207,6 +203,7 @@ def test_provider_must_land_even_if_its_head_matches_the_baseline(group, repo):
     [
         {"invalid": True},
         {"completed": {"run": 900}},
+        {"retired": {"reason": "superseded"}},
         {"delivery": {"run": 900, "attempt": 1, "updates": {}}},
         {"attempt": None},
         {"run": None},
@@ -245,7 +242,6 @@ def test_forged_signature_cannot_produce_handoff(group, monkeypatch, tmp_path):
     "key,value",
     [
         ("GITHUB_SHA", "f" * 40),
-        ("PLUGIN_SHA", "b" * 40),
         ("PLUGINS_SHA", "c" * 40),
         ("SDK_VERSION", "1.0.1"),
         ("PLUGIN_VERSION", "1.0.1"),
@@ -332,7 +328,7 @@ def test_rechecks_all_live_facts_after_waiting(group, monkeypatch, change):
             "YOAO", "packages/python-sdk/src/yoao/_version.py?ref=" + "1" * 40
         ] = b'__version__ = "1.1.0"'
     elif change == "package":
-        group.trees["Plugin-SDK"]["python"] = "d" * 40
+        group.trees["YOAO"]["plugin-sdk-python"] = "d" * 40
     elif change == "bundle":
         group.bundle["digest"] = "sha256:" + "e" * 64
     elif change == "expired":
@@ -361,18 +357,6 @@ def test_superseded_during_evaluation_cannot_freeze(group, monkeypatch):
 def test_two_releases_in_yoao_preserve_all_three_trees_and_invalidate_on_any_change(
     group, monkeypatch, changed_dir
 ):
-    group.trees["YOAO"] = {
-        "python-sdk": "a" * 40,
-        "plugin-sdk-python": "c" * 40,
-        "plugin-sdk-js": "b" * 40,
-    }
-    monkeypatch.setattr(
-        handoff,
-        "releases",
-        lambda versions, baselines: registry.releases(
-            versions, baselines, monorepo=True
-        ),
-    )
     frozen = handoff.freeze(10)
     assert frozen["package_trees"] == {
         "yoao-sdk": {

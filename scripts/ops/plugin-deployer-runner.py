@@ -12825,7 +12825,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--plugin-sdk-source-dir",
         default=None,
-        help="Optional local Plugin-SDK packages/python override for yoao-plugin-sdk (defaults to PyPI)",
+        help="Optional local packages/plugin-sdk-python override for yoao-plugin-sdk (defaults to PyPI)",
     )
     parser.add_argument(
         "--sdk-wheels-dir",

@@ -68,14 +68,12 @@ def api(monkeypatch):
         data[
             f"{REPO}/contents/packages/python-sdk/src/yoao/_version.py?ref={commit}"
         ] = b'__version__ = "1.2.3"'
-    plugin = "YOAO-Labs/Plugin-SDK/contents/packages"
-    ref = BASES["Plugin-SDK"]
-    data[f"{plugin}/python/src/yoao_plugin_sdk/_version.py?ref={ref}"] = (
-        b'__version__ = "4.5.6"'
-    )
-    data[f"{plugin}/js/package.json?ref={ref}"] = (
-        b'{"name":"@yoao/plugin-sdk","version":"4.5.6"}'
-    )
+        data[
+            f"{REPO}/contents/packages/plugin-sdk-python/src/yoao_plugin_sdk/_version.py?ref={commit}"
+        ] = b'__version__ = "4.5.6"'
+        data[f"{REPO}/contents/packages/plugin-sdk-js/package.json?ref={commit}"] = (
+            b'{"name":"@yoao/plugin-sdk","version":"4.5.6"}'
+        )
 
     def read(path, *, accept=None):
         return data[path]
@@ -89,7 +87,7 @@ def api(monkeypatch):
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
 
     def releases(versions, bases):
-        return [(PLATFORM, bases["YOAO"]), (PLUGIN, bases["Plugin-SDK"])]
+        return [(PLATFORM, bases["YOAO"]), (PLUGIN, bases["YOAO"])]
 
     def verified(release):
         pkg, sha = release
@@ -275,21 +273,26 @@ def pins(tmp_path):
     }
 
 
-def test_application_metadata_allows_only_the_bundled_platform_and_published_plugin(
+def test_application_metadata_allows_only_clean_editable_platform_without_plugin_tests(
     pins, tmp_path
 ):
     path = "../../packages/python-sdk"
     (tmp_path / "pyproject.toml").write_text(
         f'[tool.uv.sources]\nyoao-sdk={{path="{path}",editable=true}}\n'
     )
-    source = f'[[package]]\nname="yoao-sdk"\nsource={{editable="{path}"}}\n[package.metadata.requires-dev]\nplugin-tests=[{{name="yoao-plugin-sdk",extras=["inference-runtime"],specifier="==4.5.6"}}]\n'
+    source = f'[[package]]\nname="yoao-sdk"\nsource={{editable="{path}"}}\n'
     lock = tmp_path / "uv.lock"
     lock.write_text(source)
     regression._project(tmp_path, pins, editable=path)
+    legacy_group = (
+        source
+        + '[package.metadata.requires-dev]\nplugin-tests=[{name="yoao-plugin-sdk",extras=["inference-runtime"],specifier="==4.5.6"}]\n'
+    )
     for bad in (
-        source.replace("4.5.6", "4.5.5"),
+        legacy_group,
         source.replace(path, "../sdk"),
-        source.replace("specifier=", 'git="ssh://other",specifier='),
+        source
+        + '[[package]]\nname="yoao-plugin-sdk"\nversion="4.5.6"\nsource={registry="https://pypi.org/simple"}\n',
         source + source,
     ):
         lock.write_text(bad)

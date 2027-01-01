@@ -88,20 +88,20 @@ def build_candidates(workspace: Path, wheels: Path) -> None:
         wheels,
     )
     run(*build, workspace / "YOAO/packages/python-sdk")
-    run(*build, "--wheel", workspace / "Plugin-SDK/packages/python")
+    run(*build, "--wheel", workspace / "YOAO/packages/plugin-sdk-python")
     run(
         "npm",
         "pack",
         "--ignore-scripts",
         "--pack-destination",
         wheels,
-        cwd=workspace / "Plugin-SDK/packages/js",
+        cwd=workspace / "YOAO/packages/plugin-sdk-js",
     )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Stage SDK updates in three disposable Git checkouts."
+        description="Stage SDK updates in two disposable Git checkouts."
     )
     parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--wheels", required=True, type=Path)
@@ -117,11 +117,10 @@ def main() -> None:
     args = parser.parse_args()
     workspace = args.workspace.resolve()
     platform = workspace / "YOAO"
-    sdk = workspace / "Plugin-SDK"
     plugins = workspace / "YOAO-Plugins"
     wheels = args.wheels.resolve()
     outputs = {}
-    for key, root in [("sdk", platform), ("plugin", sdk), ("plugins", plugins)]:
+    for key, root in [("sdk", platform), ("plugins", plugins)]:
         if subprocess.check_output(["git", "status", "--porcelain"], cwd=root):
             raise ValueError(f"Expected a clean disposable checkout: {root}")
         outputs[key + "_sha"] = subprocess.check_output(
@@ -131,7 +130,7 @@ def main() -> None:
         build_candidates(workspace, wheels)
         return
     sdk_version, plugin_version = wheel_versions(wheels)
-    js = json.loads((sdk / "packages/js/package.json").read_text())
+    js = json.loads((platform / "packages/plugin-sdk-js/package.json").read_text())
     if (
         js["name"] != "@yoao/plugin-sdk"
         or re.sub(r"-rc\.(\d+)$", r"rc\1", js["version"]) != plugin_version
@@ -143,17 +142,13 @@ def main() -> None:
         run(
             python,
             Path(__file__).with_name("sdk_pins.py"),
-            "--platform",
-            platform,
-            "--plugin-sdk",
-            sdk,
             "--plugins",
             plugins,
             "--wheels",
             wheels,
             *(["--preview"] if args.preview else []),
         )
-    for root in (platform, sdk, plugins):
+    for root in (platform, plugins):
         run("git", "diff", "--check", cwd=root)
         run("git", "diff", "--stat", cwd=root)
     for path in sorted(wheels.iterdir()):

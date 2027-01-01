@@ -8,7 +8,14 @@ import os
 import re
 import subprocess
 
-from sdk_integration import BRANCHES, commit_sha, digest
+from sdk_integration import (
+    BRANCHES,
+    LEGACY_BRANCHES,
+    POLICY_VERSION,
+    SCHEMA_VERSION,
+    commit_sha,
+    digest,
+)
 from sdk_native import PendingRun
 from sdk_registry import Missing, github
 
@@ -91,6 +98,35 @@ def sign(data):
     return hmac.digest(os.environ["SDK_GATE_STATE_KEY"].encode(), data, "sha256").hex()
 
 
+def is_terminal(state):
+    return bool(state.get("completed") or state.get("retired"))
+
+
+def is_current_schema(state):
+    inputs = state.get("inputs")
+    if not isinstance(inputs, dict):
+        return False
+    revisions = inputs.get("repositories")
+    return (
+        inputs.get("schema_version") == SCHEMA_VERSION
+        and inputs.get("policy_version") == POLICY_VERSION
+        and isinstance(revisions, dict)
+        and revisions.keys() == BRANCHES.keys()
+    )
+
+
+def is_legacy_terminal(state):
+    inputs = state.get("inputs")
+    if not isinstance(inputs, dict) or not is_terminal(state):
+        return False
+    revisions = inputs.get("repositories")
+    return (
+        inputs.get("schema_version") == 1
+        and isinstance(revisions, dict)
+        and revisions.keys() == LEGACY_BRANCHES
+    )
+
+
 def encode(state):
     data = base64.b64encode(
         json.dumps(state, sort_keys=True, separators=(",", ":")).encode()
@@ -118,6 +154,8 @@ def encode(state):
             link += f" · [{name} {number}/{record['attempt']}](https://github.com/{ROOT}/actions/runs/{number})"
     if state.get("completed"):
         status = "completed"
+    elif state.get("retired"):
+        status = "retired"
     elif state["invalid"]:
         status = "blocked"
     elif state.get("delivery"):

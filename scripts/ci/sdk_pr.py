@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tomllib
 
 import sdk_registry
 from sdk_released import PLATFORM, PLUGIN, PUBLIC, requirements
@@ -19,18 +18,6 @@ PROJECT = re.compile(
     r"plugins/(inference|trainer)/[a-z0-9-]+/(pyproject\.toml|uv\.lock)"
 )
 TARGETS = {
-    "YOAO": (
-        "dev",
-        "SDK_SHA",
-        {
-            "packages/python-sdk/pyproject.toml",
-            "packages/python-sdk/uv.lock",
-            "apps/api/uv.lock",
-            "apps/inference/uv.lock",
-            "apps/training-executor/uv.lock",
-        },
-    ),
-    "Plugin-SDK": ("main", "PLUGIN_SHA", {"scripts/protocol-requirements.lock"}),
     "YOAO-Plugins": (
         "main",
         "PLUGINS_SHA",
@@ -154,24 +141,8 @@ def contents(repo, sha, path):
 
 
 def check_current_pin(path, content, versions):
-    if path == "packages/python-sdk/pyproject.toml":
-        groups = tomllib.loads(content.decode()).get("dependency-groups", {})
-        pins = [
-            match[1]
-            for spec in groups.get("plugin-tests", [])
-            if isinstance(spec, str)
-            and (
-                match := re.fullmatch(
-                    r"yoao-plugin-sdk(?:\[[^]]+\])?\s*==\s*(\S+)", spec.strip()
-                )
-            )
-        ]
-        if pins != [versions[PLUGIN]]:
-            raise ValueError("YOAO plugin-tests is not at the target SDK version")
-    elif path.endswith("-requirements.lock"):
-        expected = (
-            {PLATFORM} if path == "scripts/protocol-requirements.lock" else {PLUGIN}
-        )
+    if path.endswith("-requirements.lock"):
+        expected = {PLUGIN}
         if path == PUBLIC:
             expected.add(PLATFORM)
         pins = requirements(content.decode(), expected)
