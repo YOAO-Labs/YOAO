@@ -45,6 +45,7 @@
 
 ### 待决（Proposed / Draft）
 
+- [0224](0224-plugin-sdk-monorepo-repatriation.md) — Plugin-SDK 回迁主仓并维持三份独立制品与独立 SemVer
 - [0223](0223-standalone-nsh-management-client.md) — 以 NSH 构建独立的 YOAO 终端管理客户端
 - [0222](0222-personal-runtime-dependencies.md) — 个人桌面版运行依赖与数据库权限
 - [0221](0221-plugin-only-inference-registration.md) — 个人版与团队版统一通过插件接入推理服务
@@ -283,3 +284,4 @@
 - [0218](0218-format-adapter-unified-registry-and-v2-protocol.md) — 格式适配器统一注册表、内置格式治理与 v2 线协议
 - [0219](0219-dual-domain-webgpu-topology-and-zero-readback-3d.md) — 工作台双域统一 WebGPU 拓扑与 3D 零回读显存共享
 - [0220](0220-multimodal-dataset-source-intake-and-execution-ownership.md) — 全模态 DatasetSource 接入能力矩阵、不可变原件与执行所有权
+- [0224](0224-plugin-sdk-monorepo-repatriation.md) — Plugin-SDK 回迁主仓并维持三份独立制品与独立 SemVer

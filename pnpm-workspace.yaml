@@ -3,6 +3,7 @@ packages:
   - apps/desktop
   - apps/tui
   - packages/api-types
+  - packages/plugin-sdk-js
 
 patchedDependencies:
   "@ui-sdk/core@0.1.0-beta.20": patches/@ui-sdk__core@0.1.0-beta.20.patch

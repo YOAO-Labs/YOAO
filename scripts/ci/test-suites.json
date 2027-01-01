@@ -55,6 +55,7 @@
       "options": "--extra test"
     }
   ],
+  "plugin_sdk_python_versions": ["3.10", "3.11", "3.12"],
   "other_test_roots": [
     {
       "paths": ["scripts"],
@@ -76,6 +77,13 @@
       "selection_source": "ci.yml python-sdk-pytest (scripts/ci/test-sdk-distributions.py)",
       "resources": "installed SDK wheel, sdist tests, repository snapshot and verified plugin runtime",
       "skip_policy": "no skipped SDK or archive vector cases; not a GPU qualification"
+    },
+    {
+      "paths": ["packages/plugin-sdk-python/tests"],
+      "owner": "Plugin SDK Python and JS distributions",
+      "selection_source": "ci.yml plugin-sdk-pytest (scripts/ci/test-sdk-distributions.py --monorepo-plugin-sdk)",
+      "resources": "offline outside-checkout wheel, sdist and npm tarball installs across Python 3.10/3.11/3.12 and Node 20",
+      "skip_policy": "no skipped core, mask, inference or JS sandbox cases; not a GPU qualification"
     },
     {
       "paths": ["apps/training-executor/tests"],

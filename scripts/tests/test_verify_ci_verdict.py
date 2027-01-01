@@ -23,6 +23,8 @@ def _make_plan(
     pytest_shards: list[int] | None = None,
     pytest_changed: list[str] | None = None,
     vitest_shards: list[int] | None = None,
+    plugin_sdk_pythons: list[str] | None = None,
+    plugin_sdk_js: bool = False,
     e2e_required: dict | None = None,
 ) -> dict:
     enabled = enabled or set()
@@ -59,6 +61,8 @@ def _make_plan(
             "vitest_shards": list(vitest_shards or []),
             "pytest_shards": list(pytest_shards or []),
             "pytest_changed_tests": list(pytest_changed or []),
+            "plugin_sdk_pythons": list(plugin_sdk_pythons or []),
+            "plugin_sdk_js": plugin_sdk_js,
             "e2e_suites": [s["suite"] for s in e2e_required["suites"]],
         },
     }
@@ -343,3 +347,102 @@ def test_duplicate_shard_modules_omitted_changed_test_and_stale_receipt_fail(
         "changed Pytest file missing from shard JUnit reports: tests/test_must_run.py"
         in joined
     )
+
+
+def _write_plugin_sdk_receipt(
+    root: Path,
+    py_ver: str,
+    *,
+    sdk_ver: str = "0.23.2",
+    plugin_ver: str = "0.5.0",
+    skipped: int = 0,
+    run_js: bool = False,
+) -> None:
+    target = root / f"plugin-sdk-test-results-{py_ver}" / "plugin-sdk-receipt.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "schema_version": 1,
+        "ok": skipped == 0,
+        "python_version": py_ver,
+        "packages": {
+            "yoao-sdk": {"version": sdk_ver},
+            "yoao-plugin-sdk": {"version": plugin_ver},
+            "@yoao/plugin-sdk": {"version": plugin_ver},
+        },
+        "suites": {
+            "core": {"passed": 10, "failed": 0, "errors": 0, "skipped": skipped},
+            "mask": {"passed": 5, "failed": 0, "errors": 0, "skipped": 0},
+            "inference": {"passed": 8, "failed": 0, "errors": 0, "skipped": 0},
+            "javascript": (
+                {
+                    "executed": True,
+                    "passed": 25,
+                    "failed": 0,
+                    "skipped": 0,
+                    "sandbox_bridge_tested": True,
+                    "cli_validate_tested": True,
+                }
+                if run_js
+                else {"executed": False}
+            ),
+        },
+    }
+    target.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_plugin_sdk_verdict_enforces_receipts_versions_and_non_skipped_suites(
+    tmp_path: Path,
+):
+    plan = _make_plan(
+        enabled={"plugin_sdk_pytest"},
+        plugin_sdk_pythons=["3.10", "3.11", "3.12"],
+        plugin_sdk_js=True,
+    )
+    jobs = _make_jobs(plan)
+    ps_dir = tmp_path / "plugin-sdk"
+    _write_plugin_sdk_receipt(ps_dir, "3.10")
+    _write_plugin_sdk_receipt(ps_dir, "3.11")
+    _write_plugin_sdk_receipt(ps_dir, "3.12", run_js=True)
+
+    expected_versions = {
+        "yoao-sdk": "0.23.2",
+        "yoao-plugin-sdk": "0.5.0",
+        "@yoao/plugin-sdk": "0.5.0",
+    }
+    ok_result = verdict.evaluate_verdict(
+        plan=plan,
+        jobs=jobs,
+        expected_receipt=RECEIPT,
+        plan_receipt=RECEIPT,
+        plugin_sdk_dir=ps_dir,
+        expected_sdk_versions=expected_versions,
+    )
+    assert ok_result["ok"] is True, ok_result["problems"]
+
+    mismatch = verdict.evaluate_verdict(
+        plan=plan,
+        jobs=jobs,
+        expected_receipt=RECEIPT,
+        plan_receipt=RECEIPT,
+        plugin_sdk_dir=ps_dir,
+        expected_sdk_versions={**expected_versions, "yoao-plugin-sdk": "0.5.1"},
+    )
+    assert mismatch["ok"] is False
+    assert any("version mismatch" in p for p in mismatch["problems"])
+
+    skipped_dir = tmp_path / "plugin-sdk-skipped"
+    _write_plugin_sdk_receipt(skipped_dir, "3.10", skipped=1)
+    _write_plugin_sdk_receipt(skipped_dir, "3.11")
+    skipped_res = verdict.evaluate_verdict(
+        plan=plan,
+        jobs=jobs,
+        expected_receipt=RECEIPT,
+        plan_receipt=RECEIPT,
+        plugin_sdk_dir=skipped_dir,
+        expected_sdk_versions=expected_versions,
+    )
+    assert skipped_res["ok"] is False
+    joined = "\n".join(skipped_res["problems"])
+    assert "missing Plugin SDK receipt for Python 3.12" in joined
+    assert "suite core invalid counts" in joined
+    assert "JS tarball suite receipt missing" in joined

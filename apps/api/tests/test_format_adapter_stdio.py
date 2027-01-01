@@ -46,10 +46,8 @@ from app.services.mask_formats.stdio_runner import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-JS_CLI = (
-    REPO_ROOT / "third-party" / "Plugin-SDK" / "packages" / "js" / "src" / "cli.mjs"
-)
-PY_SDK_SRC = REPO_ROOT / "third-party" / "Plugin-SDK" / "packages" / "python" / "src"
+JS_CLI = REPO_ROOT / "packages" / "plugin-sdk-js" / "src" / "cli.mjs"
+PY_SDK_SRC = REPO_ROOT / "packages" / "plugin-sdk-python" / "src"
 
 
 def _make_zip(files: dict[str, bytes | str]) -> bytes:
@@ -137,7 +135,7 @@ elif op == "render_export":
 def _resolve_js_sdk_cmd() -> list[str] | None:
     if JS_CLI.is_file():
         return ["node", str(JS_CLI)]
-    installed = shutil.which("yoao-plugin-sdk")
+    installed = shutil.which("yoao-plugin-js")
     return [installed] if installed else None
 
 

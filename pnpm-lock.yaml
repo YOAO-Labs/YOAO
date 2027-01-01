@@ -282,6 +282,12 @@ importers:
         specifier: ~5.6.0
         version: 5.6.3
 
+  packages/plugin-sdk-js:
+    devDependencies:
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+
 packages:
 
   '@adobe/css-tools@4.4.4':

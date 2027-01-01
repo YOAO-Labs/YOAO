@@ -1,12 +1,14 @@
 # `packages/` 目录与打包边界
 
-`packages/` 仅存放 Python 共享包与共享 lint 配置，不包含前端或 Node 工作区包（根 `pnpm-workspace.yaml` 仅声明 `apps/web` 与 `apps/desktop`）。
+`packages/` 存放对外分发的 Python / JavaScript SDK、服务端内部 Python 共享包以及 Node 工作区类型包（根 `pnpm-workspace.yaml` 声明 `apps/web`、`apps/desktop`、`apps/tui`、`packages/api-types` 与 `packages/plugin-sdk-js`）。
 
 ## 1. 对外分发包
 
-| 目录                  | 包名       | Python 要求 | 说明                                                                                                                                                                                                                                                        |
-| --------------------- | ---------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/python-sdk` | `yoao-sdk` | `>=3.10`    | YOAO 官方 Python SDK、CLI / TUI 与统一 `yoao.contracts.*` 便携协议契约（`task`、`lifecycle`、`plugin`、`inference`、`protocol_v2`、`training`）。拥有独立 SemVer（见 `src/yoao/_version.py`）与 OpenAPI 覆盖清单（`api-coverage.toml`），面向外部用户分发。 |
+| 目录                         | 包名               | 运行时要求      | 说明                                                                                                                                                                                                                                                           |
+| ---------------------------- | ------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/python-sdk`        | `yoao-sdk`         | Python `>=3.10` | YOAO 官方 Python SDK、CLI 与统一 `yoao.contracts.*` 便携协议契约（`task`、`lifecycle`、`plugin`、`inference`、`protocol_v2`、`training`）。独立 SemVer（`src/yoao/_version.py`，标签 `sdk-v<X.Y.Z>`）与 OpenAPI 覆盖清单（`api-coverage.toml`），发布至 PyPI。 |
+| `packages/plugin-sdk-python` | `yoao-plugin-sdk`  | Python `>=3.10` | YOAO 官方 Python 插件 SDK 与 `yoao-plugin` CLI，基础包仅依赖 `pydantic>=2.5`，可选 `inference`、`inference-runtime`、`mask`、`qualification`、`format`、`trainer` extras。与 `@yoao/plugin-sdk` 共享独立 SemVer（标签 `plugin-sdk-v<X.Y.Z>`），发布至 PyPI。   |
+| `packages/plugin-sdk-js`     | `@yoao/plugin-sdk` | Node.js `>=20`  | 零运行时依赖的 JavaScript / TypeScript 插件 SDK、沙箱桥接与 `yoao-plugin-js` CLI。与 `yoao-plugin-sdk` 同步版本（标签 `plugin-sdk-v<X.Y.Z>`），发布至 npm。                                                                                                    |
 
 ## 2. 服务端内部共享包（私有，不对外发布）
 
@@ -20,4 +22,4 @@
 ## 3. 共享配置
 
 - `packages/ruff.toml`：共享内部包使用的 Ruff 配置入口（继承仓库根配置）。
-- 外部插件运行时 `yoao-plugin-sdk` 直接从 PyPI 解析，版本与哈希由 `packages/python-sdk/pyproject.toml` 与 `packages/python-sdk/uv.lock` 锁定维护。
+- 现行四仓切流完成前，`packages/python-sdk/pyproject.toml` 与 `packages/python-sdk/uv.lock` 暂保留 PyPI `yoao-plugin-sdk` 正式锁供既有轨道验证；同仓制品联测通过 `CI / Plugin SDK` 并行运行。

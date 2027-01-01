@@ -1024,9 +1024,9 @@ def stage_rapidocr_managed_context(
     injected_wheels = [w.name.lower() for w in wheels_dir.glob("*.whl")]
     pypi_first_party: list[str] = []
     if not any(name.startswith("yoao_sdk-") for name in injected_wheels):
-        pypi_first_party.append("yoao-sdk[protocol]>=0.21.0,<0.22")
+        pypi_first_party.append("yoao-sdk[protocol]>=0.22.0,<0.25")
     if not any(name.startswith("yoao_plugin_sdk-") for name in injected_wheels):
-        pypi_first_party.append("yoao-plugin-sdk[inference-runtime]>=0.2.0,<0.3")
+        pypi_first_party.append("yoao-plugin-sdk[inference-runtime]>=0.4.0,<0.6")
     shutil.copyfile(__file__, staging_dir / "plugin_image_recipes.py")
     pip_args = "ARG PIP_INDEX_URL\nARG UV_DEFAULT_INDEX\n"
     pip_install = (

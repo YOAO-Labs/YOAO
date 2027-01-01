@@ -58,6 +58,7 @@ jobs:
       run-worktree-tests: ${{ steps.ci.outputs.run-worktree-tests }}
       run-examples-pytest: ${{ steps.ci.outputs.run-examples-pytest }}
       run-python-sdk-pytest: ${{ steps.ci.outputs.run-python-sdk-pytest }}
+      run-plugin-sdk-pytest: ${{ steps.ci.outputs.run-plugin-sdk-pytest }}
       run-storage-agent-tests: ${{ steps.ci.outputs.run-storage-agent-tests }}
       run-training-executor-tests: ${{ steps.ci.outputs.run-training-executor-tests }}
       run-owner-contract-tests: ${{ steps.ci.outputs.run-owner-contract-tests }}
@@ -69,6 +70,7 @@ jobs:
       pytest-matrix: ${{ steps.ci.outputs.pytest-matrix }}
       owner-matrix: ${{ steps.ci.outputs.owner-matrix }}
       ml-cpu-matrix: ${{ steps.ci.outputs.ml-cpu-matrix }}
+      plugin-sdk-matrix: ${{ steps.ci.outputs.plugin-sdk-matrix }}
       e2e-matrix: ${{ steps.ci.outputs.e2e-matrix }}
       e2e-required: ${{ steps.ci.outputs.e2e-required }}
     steps:
@@ -740,6 +742,64 @@ jobs:
           path: ${{ runner.temp }}/sdk-reports/
           if-no-files-found: error
 
+  plugin-sdk-pytest:
+    name: Plugin SDK ${{ matrix.python }}
+    needs: plan
+    if: needs.plan.outputs.run-plugin-sdk-pytest == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.plugin-sdk-matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.29"
+          enable-cache: false
+      - name: Install target Python interpreter
+        run: uv python install "${{ matrix.python }}"
+      - uses: actions/setup-node@v4
+        if: matrix.run_js == true
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+        if: matrix.run_js == true
+      - name: Install JS SDK test toolchain
+        if: matrix.run_js == true
+        run: pnpm install --frozen-lockfile --filter @yoao/plugin-sdk...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Verify zip and unzip tools
+        if: matrix.run_js == true
+        run: |
+          command -v zip
+          command -v unzip
+      - name: Test monorepo SDK and Plugin-SDK distributions offline
+        id: plugin-sdk-tests
+        env:
+          TARGET_PYTHON: ${{ matrix.python }}
+          RUN_JS: ${{ matrix.run_js }}
+        run: |
+          args=(
+            --monorepo-plugin-sdk
+            --target-python "$TARGET_PYTHON"
+          )
+          if [ "$RUN_JS" = "true" ]; then
+            args+=(--run-js)
+          fi
+          python scripts/ci/test-sdk-distributions.py "${args[@]}" "$RUNNER_TEMP/plugin-sdk-reports"
+      - name: Upload Plugin SDK results
+        if: ${{ !cancelled() && steps.plugin-sdk-tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-sdk-test-results-${{ matrix.python }}
+          path: ${{ runner.temp }}/plugin-sdk-reports/
+          if-no-files-found: error
+
   storage-agent-tests:
     name: Storage agent
     needs: plan
@@ -1109,6 +1169,7 @@ jobs:
       - worktree-tests
       - examples-pytest
       - python-sdk-pytest
+      - plugin-sdk-pytest
       - storage-agent-tests
       - training-executor-tests
       - owner-contract-tests
@@ -1141,6 +1202,13 @@ jobs:
         with:
           pattern: backend-test-results-*
           path: verdict-artifacts/pytest
+      - name: Collect Plugin SDK receipts
+        if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run-plugin-sdk-pytest == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: plugin-sdk-test-results-*
+          path: verdict-artifacts/plugin-sdk
       - name: Collect per-suite E2E status artifacts
         if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run-e2e-suites == 'true' }}
         continue-on-error: true
@@ -1165,6 +1233,8 @@ jobs:
             --plan-receipt "$PLAN_RECEIPT" \
             --vitest-dir verdict-artifacts/vitest \
             --pytest-dir verdict-artifacts/pytest \
+            --plugin-sdk-dir verdict-artifacts/plugin-sdk \
+            --repo-root . \
             --e2e-status-dir verdict-artifacts/e2e/suite-status \
             --json-out verdict-artifacts/verdict.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Audit planned E2E suites against actual results
