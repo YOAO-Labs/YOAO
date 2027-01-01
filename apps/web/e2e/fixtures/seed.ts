@@ -662,6 +662,17 @@ export class SeedAPI {
     if (!token) throw new Error("Project is not owned by this fixture scope");
     return this.ownedScope(token);
   }
+
+  async alternateBackend(projectId: string): Promise<{ id: string }> {
+    const res = await postFixture(`${API_BASE}/api/v1/__test/seed/alternate-backend`, {
+      data: { ...this.projectScope(projectId), project_id: projectId },
+    });
+    if (!res.ok()) {
+      throw new Error(`seed/alternate-backend failed: ${res.status()} ${await res.text()}`);
+    }
+    return res.json();
+  }
+
   async providerControl(
     projectId: string,
     registryId: string,
