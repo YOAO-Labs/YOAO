@@ -762,13 +762,17 @@ jobs:
       - name: Install target Python interpreter
         run: uv python install "${{ matrix.python }}"
       - uses: actions/setup-node@v4
+        if: matrix.run_js == true
         with:
-          node-version: "20"
+          node-version: "22"
       - uses: pnpm/action-setup@v4
         if: matrix.run_js == true
       - name: Install JS SDK test toolchain
         if: matrix.run_js == true
         run: pnpm install --frozen-lockfile --filter @yoao/plugin-sdk...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
       - name: Verify zip and unzip tools
         if: matrix.run_js == true
         run: |

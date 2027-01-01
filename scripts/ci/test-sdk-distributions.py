@@ -320,10 +320,10 @@ def _run_author_quickstart_checks(
     author_root.mkdir()
 
     trn_venv = work / "venv-author-trainer"
-    _run("uv", "venv", "--seed", "--python", target_spec, trn_venv)
+    _run("uv", "venv", "--python", target_spec, trn_venv)
     trn_py = trn_venv / "bin/python"
     trn_env = _clean_env(trn_py)
-    _run(*offline_install_base, "--python", trn_py, plugin_wheel)
+    _run(*offline_install_base, "--python", trn_py, "pip", plugin_wheel)
     _run(
         trn_py,
         "-I",
@@ -353,13 +353,14 @@ def _run_author_quickstart_checks(
     shutil.rmtree(trn_venv)
 
     inf_venv = work / "venv-author-inference"
-    _run("uv", "venv", "--seed", "--python", target_spec, inf_venv)
+    _run("uv", "venv", "--python", target_spec, inf_venv)
     inf_py = inf_venv / "bin/python"
     inf_env = _clean_env(inf_py)
     _run(
         *offline_install_base,
         "--python",
         inf_py,
+        "pip",
         f"{sdk_wheel}[protocol]",
         f"{plugin_wheel}[inference]",
     )
@@ -595,12 +596,12 @@ def run_monorepo_plugin_sdk(
             ):
                 print(f"{_sha256(artifact)}  {artifact.name}", file=sums)
 
-        prefetch_venv = work / "prefetch-venv"
-        run("uv", "venv", "--seed", "--python", target_spec, prefetch_venv)
-        prefetch_py = prefetch_venv / "bin/python"
+        prefetch_pip_venv = work / "prefetch-pip-venv"
+        run("uv", "venv", "--seed", "--python", target_spec, prefetch_pip_venv)
+        prefetch_pip_py = prefetch_pip_venv / "bin/python"
         target_major_minor = subprocess.check_output(
             [
-                str(prefetch_py),
+                str(prefetch_pip_py),
                 "-c",
                 "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')",
             ],
@@ -609,7 +610,7 @@ def run_monorepo_plugin_sdk(
         build_wheelhouse = work / "build-wheelhouse"
         build_wheelhouse.mkdir()
         run(
-            prefetch_py,
+            prefetch_pip_py,
             "-m",
             "pip",
             "download",
@@ -617,9 +618,15 @@ def run_monorepo_plugin_sdk(
             "--only-binary=:all:",
             "--dest",
             build_wheelhouse,
+            "pip>=24",
             "setuptools>=68",
             "wheel",
         )
+        shutil.rmtree(prefetch_pip_venv)
+
+        prefetch_venv = work / "prefetch-venv"
+        run("uv", "venv", "--python", target_spec, prefetch_venv)
+        prefetch_py = prefetch_venv / "bin/python"
         run(
             "uv",
             "pip",
@@ -630,6 +637,9 @@ def run_monorepo_plugin_sdk(
             uv_cache,
             "--find-links",
             dist,
+            "--find-links",
+            build_wheelhouse,
+            "pip>=24",
             "setuptools>=68",
             "wheel",
             f"{sdk_wheel}[test,plugins,protocol]",
@@ -646,6 +656,8 @@ def run_monorepo_plugin_sdk(
             uv_cache,
             "--find-links",
             dist,
+            "--find-links",
+            build_wheelhouse,
         )
 
         sdist_venv = work / "venv-sdist"
