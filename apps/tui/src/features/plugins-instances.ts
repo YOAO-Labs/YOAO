@@ -5,8 +5,11 @@ import type {
   NotificationChannelAdminOut,
   PluginInstallationResponse,
   TrainerPluginRecord,
+  WorkbenchPluginInstallationOut,
+  WorkbenchPluginListResponse,
 } from "@yoao/api-types";
-import { check, collection, count, facts, uuid, type Route, type Row } from "./desk.ts";
+import { HttpFailure } from "../runtime/session.ts";
+import { check, collection, count, facts, isId, uuid, type Route, type Row } from "./desk.ts";
 import { governancePage } from "./governance-access.ts";
 import type { Fact } from "./model.ts";
 import {
@@ -39,6 +42,7 @@ const paths = {
   format_adapter: "/admin/format-adapters",
   notification_channel: "/admin/notification-channels",
 };
+const workbenchPath = "/workbench-plugins/installations";
 
 type Entry = {
   ext: Extension;
@@ -225,11 +229,96 @@ function channel(item: NotificationChannelAdminOut): Entry {
   };
 }
 
+type WorkbenchEntry = Entry & {
+  ext: "workbench";
+  tier: "official" | "third_party";
+  status: "active" | "disabled";
+};
+
+function workbench(item: WorkbenchPluginInstallationOut): WorkbenchEntry {
+  const id = uuid(item?.installation_id);
+  const plugin = identifier(item.plugin_id);
+  const { source_tier: tier, status } = item;
+  check(tier === "official" || tier === "third_party");
+  check(status === "active" || status === "disabled");
+  const bindings = array(item.project_bindings ?? []);
+  let enabled = 0;
+  for (const binding of bindings) {
+    check(binding?.installation_id === id && typeof binding.enabled === "boolean");
+    if (binding.enabled) enabled++;
+  }
+  return {
+    id,
+    ext: "workbench",
+    plugin,
+    name: text(item.display_name || plugin),
+    description: text(item.manifest_json?.description),
+    version: text(item.version),
+    protocol: text(item.manifest_json?.protocol_version),
+    revision: count(item.revision),
+    tier,
+    mode: "sandbox",
+    status,
+    gate: `可见项目绑定 ${bindings.length} 项 · 绑定已启用 ${enabled} 项`,
+    capabilities: "workbench_panel",
+    extra: [
+      ...facts("工作台插件", {
+        发布方: text(item.publisher),
+        发布方已验证: flag(item.publisher_verified),
+        安装目标: text(item.install_target),
+        清单摘要: digest(item.manifest_sha256),
+        安装包摘要: digest(item.bundle_sha256),
+        可回滚: flag(item.rollback_available),
+      }),
+      ...bindings.flatMap((binding) =>
+        facts("可见项目绑定", {
+          "项目 ID": uuid(binding.project_id),
+          绑定已启用: binding.enabled,
+          更新时间: text(binding.updated_at),
+        }),
+      ),
+    ],
+  };
+}
+
+export async function workbenchInstallations(read: Request, issues?: string[]) {
+  try {
+    const data = (await read(workbenchPath)) as WorkbenchPluginListResponse;
+    const ids = new Set<string>();
+    return array(data?.installations).map((entry) => {
+      const item = workbench(entry);
+      check(!ids.has(item.id), "工作台安装标识重复，请刷新后重试");
+      ids.add(item.id);
+      return item;
+    });
+  } catch (error) {
+    if (!issues || !(error instanceof HttpFailure) || error.status === 401) throw error;
+    issues.push(error.status === 403 ? "工作台插件实例无查看权限" : "工作台插件实例读取失败");
+    return [];
+  }
+}
+
+export function workbenchRow(item: WorkbenchEntry): Row {
+  return {
+    id: `workbench:${item.id}`,
+    values: {
+      name: item.name,
+      category: extensions.workbench,
+      version: item.version,
+      tier: tiers[item.tier],
+      state: states[item.status],
+    },
+    facts: [...facts("插件", { 依据: "工作台安装记录" }), ...identity(item), ...item.extra],
+    link: detail(item.ext, item.id, item.plugin),
+  };
+}
+
 function managed(item: ManageablePluginInstanceOut): Entry {
   const plugin = identifier(item?.plugin_id);
-  const id =
-    item.extension_point === "inference" ? uuid(item.instance_id) : identifier(item.instance_id);
-  check(item.extension_point === "inference" || id === plugin, "实例与插件标识不符");
+  const frontend = item.extension_point === "workbench";
+  const installation = item.extension_point === "inference" || (frontend && isId(item.instance_id));
+  const id = installation ? uuid(item.instance_id) : identifier(item.instance_id);
+  check(installation || id === plugin, "实例与插件标识不符");
   const active = item.status === "active" || item.status === "enabled";
   return {
     id,
@@ -240,19 +329,21 @@ function managed(item: ManageablePluginInstanceOut): Entry {
     version: text(item.version),
     revision: count(item.revision),
     tier: item.source_tier,
-    mode: item.execution_mode,
+    mode: frontend ? "sandbox" : item.execution_mode,
     status: item.status,
-    gate: active
-      ? text(item.disable_blocker_reason ?? "已启用")
-      : item.can_start
-        ? "可启动"
-        : text(item.start_blocker_reason ?? "暂不可启动"),
+    gate: frontend
+      ? label(states, item.status)
+      : active
+        ? text(item.disable_blocker_reason ?? "已启用")
+        : item.can_start
+          ? "可启动"
+          : text(item.start_blocker_reason ?? "暂不可启动"),
     capabilities: names(item.capabilities),
-    extra: [...eligibility(item), ...dependencies(item)],
+    extra: frontend ? dependencies(item) : [...eligibility(item), ...dependencies(item)],
   };
 }
 
-async function installed(read: Request, ext: Extension): Promise<Entry[]> {
+async function installed(read: Request, ext: keyof typeof paths): Promise<Entry[]> {
   const result = await read(paths[ext] + (ext === "inference" ? "" : "?include_retired=true"));
   switch (ext) {
     case "inference":
@@ -288,8 +379,9 @@ function identity(item: Entry) {
 }
 
 function detail(ext: Extension, id: string, plugin: string, registry?: string): Route {
-  return governancePage("插件实例详情", "root", async (read) => {
-    const result = await read(`${paths[ext]}/${encodeURIComponent(id)}`);
+  return governancePage("插件实例详情", ext === "workbench" ? "manager" : "root", async (read) => {
+    const path = ext === "workbench" ? workbenchPath : paths[ext];
+    const result = await read(`${path}/${encodeURIComponent(id)}`);
     const item =
       ext === "inference"
         ? inference(result as PluginInstallationResponse)
@@ -297,7 +389,9 @@ function detail(ext: Extension, id: string, plugin: string, registry?: string): 
           ? trainer(result as TrainerPluginRecord)
           : ext === "format_adapter"
             ? format(result as FormatAdapterPluginRecord)
-            : channel(result as NotificationChannelAdminOut);
+            : ext === "workbench"
+              ? workbench(result as WorkbenchPluginInstallationOut)
+              : channel(result as NotificationChannelAdminOut);
     check(
       item.id === id && item.plugin === plugin && item.registry === registry,
       "实例详情与所选插件不符，请返回刷新列表",
@@ -308,6 +402,7 @@ function detail(ext: Extension, id: string, plugin: string, registry?: string): 
       section("gate", "能力与门禁", item.gate, item.extra),
     ];
     if (
+      ext !== "workbench" &&
       item.status !== "retired" &&
       (ext !== "notification_channel" || item.mode === "builtin_org")
     )
@@ -344,6 +439,24 @@ type Filter = {
   q?: string;
 };
 
+async function runtimeInstances(read: Request, admin: boolean, ext?: string): Promise<Entry[]> {
+  if (ext === "workbench") return [];
+  if (ext) check(Object.hasOwn(paths, ext));
+  if (admin) {
+    const keys = (ext ? [ext] : Object.keys(paths)) as (keyof typeof paths)[];
+    return (await Promise.all(keys.map((key) => installed(read, key)))).flat();
+  }
+  return array((await read("/plugins/instances")) as ManageablePluginInstanceOut[])
+    .filter(
+      (item) =>
+        !(
+          item?.extension_point === "format_adapter" &&
+          (item.source_tier === "builtin" || item.execution_mode === "builtin")
+        ),
+    )
+    .map(managed);
+}
+
 export function instances(admin: boolean, filter: Filter = {}): Route {
   const { ext, plugin, id, tier, mode, state, retired, q = "" } = filter;
   return {
@@ -351,30 +464,27 @@ export function instances(admin: boolean, filter: Filter = {}): Route {
       admin ? "平台实例治理" : "可管理插件实例",
       admin || id ? "root" : "manager",
       async (read) => {
-        if (ext) check(Object.hasOwn(paths, ext));
-        const entries = admin
-          ? (
-              await Promise.all(
-                (ext ? [ext] : Object.keys(paths)).map((key) => installed(read, key as Extension)),
-              )
-            ).flat()
-          : array((await read("/plugins/instances")) as ManageablePluginInstanceOut[])
-              .filter(
-                (item) =>
-                  !(
-                    item?.extension_point === "format_adapter" &&
-                    (item.source_tier === "builtin" || item.execution_mode === "builtin")
-                  ),
-              )
-              .map(managed);
+        const issues: string[] = [];
+        const [entries, installations] = await Promise.all([
+          runtimeInstances(read, admin, ext),
+          !ext || ext === "workbench" ? workbenchInstallations(read, ext ? undefined : issues) : [],
+        ]);
+        const records = new Map<string, Entry>();
+        for (const item of entries) {
+          const key = `${item.ext}:${item.id}`;
+          check(!records.has(key), "实例标识重复，请刷新后重试");
+          records.set(key, item);
+        }
+        for (const item of installations) {
+          const key = `workbench:${item.id}`;
+          const previous = records.get(key);
+          check(!previous || previous.plugin === item.plugin, "工作台安装与实例标识不符");
+          records.set(key, item);
+        }
         const rows: Row[] = [];
         let available = 0;
         let pending = 0;
-        const ids = new Set<string>();
-        for (const item of entries) {
-          const key = `${item.ext}:${item.id}`;
-          check(!ids.has(key), "实例标识重复，请刷新后重试");
-          ids.add(key);
+        for (const [key, item] of records) {
           if (
             (ext && item.ext !== ext) ||
             (id && item.id !== id) ||
@@ -406,11 +516,12 @@ export function instances(admin: boolean, filter: Filter = {}): Route {
               gate: item.gate,
             },
             facts: [...info, ...item.extra],
-            link: admin
-              ? detail(item.ext, item.id, item.plugin, item.registry)
-              : item.ext === "inference"
-                ? manageableProjects({ plugin_id: item.plugin })
-                : undefined,
+            link:
+              admin || (item.ext === "workbench" && isId(item.id))
+                ? detail(item.ext, item.id, item.plugin, item.registry)
+                : item.ext === "inference"
+                  ? manageableProjects({ plugin_id: item.plugin })
+                  : undefined,
           });
         }
         if (id) check(rows.length === 1, "可管理实例与所选插件不符或已不可见，请返回刷新");
@@ -426,7 +537,9 @@ export function instances(admin: boolean, filter: Filter = {}): Route {
           ],
           rows,
           {
+            total: issues.length ? null : rows.length,
             summary: [
+              ...issues,
               plugin,
               ext && label(extensions, ext),
               tier && label(tiers, tier),
@@ -436,12 +549,12 @@ export function instances(admin: boolean, filter: Filter = {}): Route {
                 ? retired
                   ? "含已退役"
                   : "不含已退役"
-                : "仅平台返回的可管理实例 · 停用仅限超级管理员",
+                : "仅查看当前账号可管理的实例和项目绑定",
               q,
             ]
               .filter(Boolean)
               .join(" · "),
-            counts: `匹配 ${rows.length} · 已启用 ${available} · 待门禁核验 ${pending}`,
+            counts: `${issues.length ? "仅已确认 · " : ""}匹配 ${rows.length} · 已启用 ${available} · 待门禁核验 ${pending}`,
             empty: "未返回匹配的实例，请调整筛选或返回查看其他范围",
             choices: id
               ? undefined

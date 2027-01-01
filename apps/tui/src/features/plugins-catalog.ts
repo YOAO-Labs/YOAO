@@ -24,7 +24,7 @@ import {
   text,
   tiers,
 } from "./plugins-fields.ts";
-import { instances } from "./plugins-instances.ts";
+import { instances, workbenchInstallations, workbenchRow } from "./plugins-instances.ts";
 import { manageableProjects } from "./plugins-projects.ts";
 import { section, sections } from "./project-fields.ts";
 import type { Request } from "./projects.ts";
@@ -420,6 +420,21 @@ function pluginDetail(source: Source, category: Category, id: string, customId?:
           );
       }
     }
+    if (category === "workbench" && permits(actor, "manager") && !linked.size) {
+      const plugin =
+        item.manifest && "manifest_plugin_id" in item.manifest
+          ? (item.manifest.manifest_plugin_id ?? item.id)
+          : item.id;
+      rows.push(
+        section(
+          "installations",
+          "查看关联实例",
+          plugin,
+          info,
+          instances(permits(actor, "root"), { ext: category, plugin }),
+        ),
+      );
+    }
     return sections(rows, `${name} · ${basis} · 只读，不运行扩展或加载文档和图像`);
   });
 }
@@ -459,7 +474,13 @@ export function catalog(source?: Source, filter: Filter = {}): Route {
       source ? sources[source] : "插件目录",
       "all",
       async (read, _cursor, actor) => {
-        const { entries, official } = await directory(read, source);
+        const issues: string[] = [];
+        const [{ entries, official }, workbench] = await Promise.all([
+          directory(read, source),
+          !source && (!category || category === "workbench") && permits(actor, "manager")
+            ? workbenchInstallations(read, issues)
+            : [],
+        ]);
         const rows: Row[] = [];
         let active = 0;
         const order = permits(actor, "manager")
@@ -468,12 +489,14 @@ export function catalog(source?: Source, filter: Filter = {}): Route {
               "trainer",
               "format_adapter",
               "notification_channel",
+              "workbench",
               "ui_theme",
               "workbench_preset",
             ]
           : [
               "ui_theme",
               "workbench_preset",
+              "workbench",
               "notification_channel",
               "format_adapter",
               "inference",
@@ -500,6 +523,13 @@ export function catalog(source?: Source, filter: Filter = {}): Route {
           if (running) active++;
           rows.push(row);
         }
+        for (const item of workbench) {
+          if ((tier && tier !== item.tier) || (enabled && !isActive(item.status))) continue;
+          const row = workbenchRow(item);
+          if (q && !matching(q, row.facts.map((f) => f.value))) continue;
+          if (isActive(item.status)) active++;
+          rows.push(row);
+        }
         const next = (patch: Filter) => catalog(source, { ...filter, ...patch });
         return collection(
           [
@@ -511,7 +541,9 @@ export function catalog(source?: Source, filter: Filter = {}): Route {
           ],
           rows,
           {
+            total: issues.length ? null : rows.length,
             summary: [
+              ...issues,
               official &&
                 (official.cached ? `缓存 ${text(official.synced_at)}` : "官方目录尚无缓存"),
               category && label(categories, category),
@@ -521,7 +553,7 @@ export function catalog(source?: Source, filter: Filter = {}): Route {
             ]
               .filter(Boolean)
               .join(" · "),
-            counts: `匹配 ${rows.length} · 平台已启用 ${active}`,
+            counts: `${issues.length ? "仅已确认 · " : ""}匹配 ${rows.length} · 平台已启用 ${active}`,
             empty: entries.length ? "没有匹配的插件，请清除筛选或搜索词" : "此范围未返回插件记录",
             choices: [
               { label: "清除筛选", link: catalog(source) },

@@ -7,6 +7,7 @@ export const extensions = {
   trainer: "训练器",
   format_adapter: "格式适配器",
   notification_channel: "通知渠道",
+  workbench: "工作台插件",
 };
 export const tiers = { builtin: "内置", official: "官方", third_party: "第三方" };
 export const modes = {
@@ -19,6 +20,7 @@ export const modes = {
   builtin_org: "组织内置",
   builtin_personal: "个人免部署",
   retired_legacy: "旧版通道",
+  sandbox: "工作台沙箱",
 };
 export const states = {
   active: "已启用",

@@ -34,7 +34,7 @@ import {
   type Extension,
 } from "./plugins-fields.ts";
 import { installationPath } from "./plugins-inference.ts";
-import { instances } from "./plugins-instances.ts";
+import { instances, workbenchInstallations, workbenchRow } from "./plugins-instances.ts";
 import { manageableProjects } from "./plugins-projects.ts";
 import type { Request } from "./projects.ts";
 
@@ -66,11 +66,11 @@ export function pluginInstances(): Route {
       entries.push([
         "超级管理员",
         "平台实例治理",
-        "推理、训练器、外部格式与通知渠道，可包含已退役实例",
+        "推理、训练器、外部格式、通知渠道与工作台插件，可包含已退役实例",
         instances(true),
       ]);
     entries.push(
-      ["项目管理", "可管理插件实例", "已部署实例、启动条件和受限原因", instances(false)],
+      ["项目管理", "可管理插件实例", "已部署实例、启动条件和工作台插件的项目绑定", instances(false)],
       ["项目管理", "可管理项目", "项目范围、项目资料与已授权的插件面板声明", manageableProjects()],
     );
     return sections("仅查看平台记录 · 不探测、启停或部署插件", entries);
@@ -205,7 +205,9 @@ function personalPlugins(q = ""): Route {
   };
 }
 
-async function activeInstallations(read: Request, ext: Extension) {
+type RuntimeExtension = Exclude<Extension, "workbench">;
+
+async function activeInstallations(read: Request, ext: RuntimeExtension) {
   const ids = new Set<string>();
   function record(id: string, status: string) {
     check(Object.hasOwn(states, status));
@@ -264,15 +266,19 @@ function enabled(filter: Filter = {}): Route {
         }
       }
 
-      const [{ entries }, prefs, channels] = await Promise.all([
+      const [{ entries }, prefs, channels, workbench] = await Promise.all([
         directory(read),
         supplement("个人偏好", pluginPreferences(read)),
         supplement("渠道绑定", boundChannels(read)),
+        permits(actor, "manager") ? workbenchInstallations(read, issues) : [],
       ]);
+      const activeWorkbench = new Map<string, (typeof workbench)[number]>();
+      for (const item of workbench)
+        if (isActive(item.status)) activeWorkbench.set(item.plugin, item);
       type Entry = (typeof entries)[number];
       const selected = new Map<Entry, string>();
       const bindings = new Map<Entry, string[]>();
-      const pending = new Map<Extension, Entry[]>();
+      const pending = new Map<RuntimeExtension, Entry[]>();
       const root = permits(actor, "root");
       for (const item of entries) {
         const key = item.id.toLowerCase();
@@ -285,6 +291,14 @@ function enabled(filter: Filter = {}): Route {
         }
         if (ext === "workbench_preset") {
           if (prefs?.installed.has(item.id)) selected.set(item, "已安装预设");
+          continue;
+        }
+        if (ext === "workbench") {
+          if (
+            isActive(item.statuses[0]?.status) &&
+            !item.bindings.some((id) => activeWorkbench.has(id))
+          )
+            selected.set(item, "平台已启用");
           continue;
         }
         if (ext === "notification_channel" && channels) {
@@ -342,6 +356,8 @@ function enabled(filter: Filter = {}): Route {
         if (ids) row.facts.push(...facts("个人绑定", { "绑定渠道 ID": names(ids) }));
         include(row, item.category, item.tier, reason);
       }
+      for (const item of activeWorkbench.values())
+        include(workbenchRow(item), "workbench", item.tier, "实例已启用");
       if (prefs?.active) {
         const theme = prefs.themes.get(prefs.active.toLowerCase());
         if (theme?.plugin_id === prefs.active) {
