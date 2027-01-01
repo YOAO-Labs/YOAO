@@ -97,6 +97,16 @@ def test_cli_init_and_validate_all_extension_points(
 ) -> None:
     target = tmp_path / f"demo-{extension_point.replace('_', '-')}"
     assert cli_main(["init", "--type", extension_point, str(target)]) == 0
+    if extension_point == "workbench":
+        assert not (target / "manifest.json").exists()
+        assert (target / "package.json").is_file()
+        assert (target / "manifest.template.json").is_file()
+        assert (target / "src" / "panel.worker.mjs").is_file()
+        assert (target / "build-panel.mjs").is_file()
+        template_text = (target / "manifest.template.json").read_text(encoding="utf-8")
+        assert "0" * 64 not in template_text
+        assert cli_main(["init", "--type", "workbench", str(target)]) == 1
+        return
     manifest_file = target / "manifest.json"
     assert manifest_file.exists()
     assert cli_main(["validate", str(manifest_file)]) == 0
@@ -988,7 +998,13 @@ def test_trainer_package_preserves_exports_and_has_zero_ml_imports() -> None:
 
 def test_manifest_and_cli_reject_removed_notification_channel(tmp_path: Path) -> None:
     assert "notification_channel" not in EXTENSION_POINTS
-    assert EXTENSION_POINTS == ("inference", "format_adapter", "trainer", "theme")
+    assert EXTENSION_POINTS == (
+        "inference",
+        "format_adapter",
+        "trainer",
+        "theme",
+        "workbench",
+    )
     assert importlib.util.find_spec("yoao_plugin_sdk.notification") is None
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("yoao_plugin_sdk.notification")

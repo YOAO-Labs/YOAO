@@ -471,6 +471,229 @@ class PluginUiRpcMethodV1(BaseModel):
         return self
 
 
+_SANDBOX_ENTRY_FILENAME = "panel.worker.js"
+_SANDBOX_MAX_SCRIPT_BYTES = 131_072
+_SANDBOX_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SANDBOX_BRIDGE_VERSION_RE = re.compile(r"^([0-9]+)\.([0-9]+)$")
+_SANDBOX_ATTRIBUTE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
+_SANDBOX_SUMMARY_FIELDS = frozenset(
+    {"label", "type", "frame_index", "track_id", "is_locked"}
+)
+_SANDBOX_SUPPORTED_CAPABILITIES = frozenset(
+    {
+        "summary.read",
+        "rpc.read_only",
+        "action.focus_annotation",
+        "action.seek_frame",
+        "action.invoke_rpc",
+        "image.analyze_read_only",
+        "overlay.heatmap_2d",
+    }
+)
+_SANDBOX_SUMMARY_FORBIDDEN_CAPABILITIES = frozenset(
+    {
+        "rpc.read_only",
+        "action.invoke_rpc",
+        "image.analyze_read_only",
+        "overlay.heatmap_2d",
+    }
+)
+_SANDBOX_BACKEND_FORBIDDEN_CAPABILITIES = frozenset({"summary.read"})
+_SANDBOX_ACTION_TO_CAPABILITY = {
+    "focus_annotation": "action.focus_annotation",
+    "seek_frame": "action.seek_frame",
+    "invoke_rpc": "action.invoke_rpc",
+    "analyze_image": "image.analyze_read_only",
+}
+
+
+class PluginUiSummaryFieldsV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    fields: list[Literal["label", "type", "frame_index", "track_id", "is_locked"]] = (
+        Field(default_factory=list, max_length=5)
+    )
+    attributes: list[StrictStr] = Field(default_factory=list, max_length=16)
+
+    @field_validator("fields")
+    @classmethod
+    def _validate_fields(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError(
+                "sandbox.summary_fields.fields must not contain duplicates"
+            )
+        return value
+
+    @field_validator("attributes")
+    @classmethod
+    def _validate_attributes(cls, value: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for item in value:
+            if (
+                item.startswith("_")
+                or item == "*"
+                or _has_control_chars(item)
+                or _SANDBOX_ATTRIBUTE_NAME_RE.fullmatch(item) is None
+            ):
+                raise ValueError(
+                    f"sandbox.summary_fields.attributes entry {item!r} must be an explicit safe attribute name"
+                )
+            if item in seen:
+                raise ValueError(
+                    f"sandbox.summary_fields.attributes contains duplicate {item!r}"
+                )
+            seen.add(item)
+        return value
+
+    @model_validator(mode="after")
+    def _require_non_empty(self) -> PluginUiSummaryFieldsV1:
+        if not self.fields and not self.attributes:
+            raise ValueError(
+                "sandbox.summary_fields must declare at least one field or attribute"
+            )
+        return self
+
+
+class PluginUiSandboxSpecV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    entry: StrictStr = Field(min_length=1, max_length=128)
+    media_type: Literal["application/javascript", "text/javascript"] = (
+        "application/javascript"
+    )
+    sha256: StrictStr = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+    size_bytes: StrictInt = Field(ge=1, le=_SANDBOX_MAX_SCRIPT_BYTES)
+    targets: list[Literal["web", "desktop"]] = Field(min_length=1, max_length=2)
+    bridge_version: StrictStr = Field(default="1.1", min_length=3, max_length=16)
+    required_capabilities: list[StrictStr] = Field(min_length=1, max_length=16)
+    data_source: Literal["task_summary", "backend_rpc"]
+    summary_fields: PluginUiSummaryFieldsV1 | None = None
+    allowed_actions: list[
+        Literal["focus_annotation", "seek_frame", "invoke_rpc", "analyze_image"]
+    ] = Field(default_factory=list, max_length=4)
+
+    @field_validator("entry")
+    @classmethod
+    def _validate_entry(cls, value: str) -> str:
+        cleaned = _validate_canonical_text(
+            value, max_length=128, label="panels[].sandbox.entry"
+        )
+        if (
+            cleaned != value
+            or "\\" in cleaned
+            or ":" in cleaned
+            or "?" in cleaned
+            or "#" in cleaned
+            or cleaned.startswith("/")
+            or cleaned.startswith("~")
+            or cleaned.endswith("/")
+        ):
+            raise ValueError(
+                "panels[].sandbox.entry must be a canonical relative POSIX path without scheme, query, fragment, or traversal"
+            )
+        parts = cleaned.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ValueError(
+                "panels[].sandbox.entry must not contain path traversal or empty segments"
+            )
+        if parts[-1] != _SANDBOX_ENTRY_FILENAME:
+            raise ValueError(
+                f"panels[].sandbox.entry must target prebuilt {_SANDBOX_ENTRY_FILENAME}"
+            )
+        return cleaned
+
+    @field_validator("sha256")
+    @classmethod
+    def _validate_sha256(cls, value: str) -> str:
+        if _SANDBOX_SHA256_RE.fullmatch(value) is None:
+            raise ValueError("panels[].sandbox.sha256 must be 64 lowercase hex chars")
+        return value
+
+    @field_validator("targets")
+    @classmethod
+    def _validate_targets(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("panels[].sandbox.targets must not contain duplicates")
+        return value
+
+    @field_validator("bridge_version")
+    @classmethod
+    def _validate_bridge_version(cls, value: str) -> str:
+        if _SANDBOX_BRIDGE_VERSION_RE.fullmatch(value) is None:
+            raise ValueError(
+                "panels[].sandbox.bridge_version must match '<major>.<minor>'"
+            )
+        return value
+
+    @field_validator("required_capabilities")
+    @classmethod
+    def _validate_required_capabilities(cls, value: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for cap in value:
+            validate_plugin_ui_identifier(
+                cap, label="panels[].sandbox.required_capabilities[]"
+            )
+            if cap not in _SANDBOX_SUPPORTED_CAPABILITIES:
+                raise ValueError(f"unsupported sandbox capability {cap!r}")
+            if cap in seen:
+                raise ValueError(f"duplicate sandbox capability {cap!r}")
+            seen.add(cap)
+        return value
+
+    @field_validator("allowed_actions")
+    @classmethod
+    def _validate_allowed_actions(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError(
+                "panels[].sandbox.allowed_actions must not contain duplicates"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_source_and_capabilities(self) -> PluginUiSandboxSpecV1:
+        caps = set(self.required_capabilities)
+        if self.data_source == "task_summary":
+            if "summary.read" not in caps:
+                raise ValueError(
+                    "task_summary sandbox must require 'summary.read' capability"
+                )
+            forbidden = caps & _SANDBOX_SUMMARY_FORBIDDEN_CAPABILITIES
+            if forbidden:
+                raise ValueError(
+                    f"task_summary sandbox cannot declare capabilities: {sorted(forbidden)}"
+                )
+            if self.summary_fields is None:
+                raise ValueError(
+                    "task_summary sandbox requires explicit summary_fields whitelist"
+                )
+            if (
+                "invoke_rpc" in self.allowed_actions
+                or "analyze_image" in self.allowed_actions
+            ):
+                raise ValueError(
+                    "task_summary sandbox cannot allow invoke_rpc or analyze_image actions"
+                )
+        else:
+            if not (caps & {"rpc.read_only", "image.analyze_read_only"}):
+                raise ValueError(
+                    "backend_rpc sandbox must require 'rpc.read_only' or 'image.analyze_read_only'"
+                )
+            forbidden = caps & _SANDBOX_BACKEND_FORBIDDEN_CAPABILITIES
+            if forbidden:
+                raise ValueError(
+                    f"backend_rpc sandbox cannot declare capabilities: {sorted(forbidden)}"
+                )
+            if self.summary_fields is not None:
+                raise ValueError("backend_rpc sandbox must not declare summary_fields")
+        for action in self.allowed_actions:
+            required_cap = _SANDBOX_ACTION_TO_CAPABILITY[action]
+            if required_cap not in caps:
+                raise ValueError(
+                    f"sandbox allowed_action {action!r} requires capability {required_cap!r}"
+                )
+        return self
+
+
 class PluginUiPanelV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -557,18 +780,34 @@ class PluginUiPanelV1(BaseModel):
     @model_validator(mode="after")
     def _validate_initial_membership(self) -> PluginUiPanelV1:
         if self.renderer == "webview":
-            if (
-                not self.sandbox
-                or self.sandbox.get("data_source") != "backend_rpc"
-                or self.proposal_methods
-            ):
-                raise ValueError(
-                    "inference webviews require a read-only backend_rpc sandbox"
+            if not self.sandbox:
+                raise ValueError("webview panels require a sandbox specification")
+            if self.proposal_methods:
+                raise ValueError("webview panels must not declare proposal_methods")
+            parsed_sandbox = PluginUiSandboxSpecV1.model_validate(self.sandbox)
+            if parsed_sandbox.data_source == "task_summary":
+                if self.methods or self.initial_method is not None:
+                    raise ValueError(
+                        "task_summary webview panels must not declare methods or initial_method"
+                    )
+                if self.image_analysis is not None:
+                    raise ValueError(
+                        "task_summary webview panels must not declare image_analysis"
+                    )
+                object.__setattr__(self, "view_protocol", None)
+                return self
+            if self.image_analysis is not None:
+                panel = _webview_contract().PluginUiPanelV1.model_validate(
+                    self.model_dump(exclude_unset=True)
                 )
-            panel = _webview_contract().PluginUiPanelV1.model_validate(
-                self.model_dump(exclude_unset=True)
-            )
-            object.__setattr__(self, "view_protocol", panel.view_protocol)
+                object.__setattr__(self, "view_protocol", panel.view_protocol)
+                return self
+            if not self.methods or self.initial_method not in self.methods:
+                raise ValueError(
+                    "backend_rpc webview panels without image_analysis require methods and initial_method"
+                )
+            if self.view_protocol is None:
+                object.__setattr__(self, "view_protocol", PLUGIN_UI_VIEW_PROTOCOL)
             return self
         if self.sandbox is not None or self.image_analysis is not None:
             raise ValueError(
@@ -592,7 +831,7 @@ class PluginUiManifestV1(BaseModel):
 
     panels: list[PluginUiPanelV1] = Field(min_length=1, max_length=PLUGIN_UI_MAX_PANELS)
     rpc_methods: list[PluginUiRpcMethodV1] = Field(
-        min_length=1, max_length=PLUGIN_UI_MAX_RPC_METHODS
+        default_factory=list, max_length=PLUGIN_UI_MAX_RPC_METHODS
     )
 
     @model_validator(mode="after")
@@ -604,6 +843,17 @@ class PluginUiManifestV1(BaseModel):
             return self
         if len({panel.id for panel in self.panels}) != len(self.panels):
             raise ValueError("ui.panels ids must be unique")
+        needs_rpc = any(
+            panel.renderer == "declarative"
+            or (
+                panel.renderer == "webview"
+                and panel.sandbox is not None
+                and panel.sandbox.get("data_source") == "backend_rpc"
+            )
+            for panel in self.panels
+        )
+        if needs_rpc and not self.rpc_methods:
+            raise ValueError("ui.rpc_methods must declare at least one RPC method")
         method_map: dict[str, PluginUiRpcMethodV1] = {}
         for method in self.rpc_methods:
             if method.name in method_map:
@@ -1423,7 +1673,9 @@ __all__ = [
     "PluginUiRenderer",
     "PluginUiRpcMethodV1",
     "PluginUiRpcOutputKind",
+    "PluginUiSandboxSpecV1",
     "PluginUiSlot",
+    "PluginUiSummaryFieldsV1",
     "PluginUiTone",
     "PluginUiViewProtocol",
     "PluginUiViewV1",

@@ -358,6 +358,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "init":
         target: Path = args.target_dir
+        if args.extension_point == "workbench":
+            from yoao_plugin_sdk._workbench_scaffold import init_workbench_project
+
+            try:
+                init_workbench_project(target)
+            except FileExistsError:
+                print(
+                    f"Refusing to overwrite existing directory {target}",
+                    file=sys.stderr,
+                )
+                return 1
+            print(
+                f"Scaffolded workbench panel project at {target}\n"
+                f"Next: cd {target} && npm install && npm run build"
+            )
+            return 0
         if args.extension_point == "format_adapter":
             from yoao_plugin_sdk.format_adapter._scaffold import (
                 init_format_adapter_project,

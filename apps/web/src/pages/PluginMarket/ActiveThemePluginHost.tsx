@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { validateThemeTokens } from "@yoao/plugin-sdk/contracts";
 
 import { authApi } from "@/api/auth";
 import { pluginsApi } from "@/api/plugins";
@@ -62,9 +63,36 @@ function buildTokenBlock(
   return `${selector} {\n${[...baseLines, ...tokenLines].join("\n")}\n}`;
 }
 
+function filterValidTokens(tokens: Record<string, string | undefined>): Record<string, string> {
+  const cleaned: Record<string, string> = {};
+  for (const [key, val] of Object.entries(tokens)) {
+    if (typeof val === "string" && val.length > 0) {
+      cleaned[key] = val;
+    }
+  }
+  return cleaned;
+}
+
 export function applyDeclarativeThemeStyle(payload: DeclarativeThemePayload | null): void {
   if (typeof document === "undefined") return;
   if (!payload || !validateThemeContrast(payload).valid) {
+    document.getElementById(ACTIVE_THEME_STYLE_ID)?.remove();
+    return;
+  }
+
+  const lightTokens = payload.modes?.light;
+  const darkTokens = payload.modes?.dark;
+  const themeDoc: Record<string, Record<string, string>> = lightTokens && darkTokens
+    ? {
+        light: filterValidTokens(lightTokens),
+        dark: filterValidTokens(darkTokens),
+      }
+    : {
+        [payload.baseAppearance]: filterValidTokens(payload.tokens),
+      };
+  try {
+    validateThemeTokens(themeDoc);
+  } catch {
     document.getElementById(ACTIVE_THEME_STYLE_ID)?.remove();
     return;
   }
@@ -76,8 +104,6 @@ export function applyDeclarativeThemeStyle(payload: DeclarativeThemePayload | nu
     document.head.appendChild(styleEl);
   }
 
-  const lightTokens = payload.modes?.light;
-  const darkTokens = payload.modes?.dark;
   if (lightTokens && darkTokens) {
     styleEl.textContent = [
       buildTokenBlock(':root, [data-theme="light"]', "light", lightTokens),

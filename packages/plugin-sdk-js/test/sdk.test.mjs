@@ -1615,3 +1615,167 @@ test("proposal bundle builders and manifest proposal_methods enforce boundaries"
     /forbidden system or geometry field/,
   );
 });
+
+test("browser-safe @yoao/plugin-sdk/contracts subpath matches host devices, workbench parity, and runs without Buffer", async () => {
+  const contracts = await import("@yoao/plugin-sdk/contracts");
+  assert.deepEqual(contracts.TARGET_DEVICE_VALUES, ["cpu", "cuda", "mps"]);
+  assert.equal(typeof contracts.validateThemeTokens, "function");
+  assert.equal(typeof contracts.isBridgeVersionCompatible, "function");
+  assert.equal("canonicalJsonDigest" in contracts, false);
+  assert.equal("readSecret" in contracts, false);
+  assert.throws(
+    () =>
+      contracts.validateCatalogArtifacts({
+        schema_version: 1,
+        target_artifacts: [
+          {
+            os: "linux",
+            arch: "amd64",
+            device: "rocm",
+            execution_mode: "uv_venv",
+            lockfile: "uv.lock",
+            lockfile_sha256: DIGEST_A,
+            entrypoint: ["demo"],
+          },
+        ],
+      }),
+    /device/,
+  );
+
+  const validWorkbench = {
+    manifest_schema: EXTENSION_MANIFEST_SCHEMA,
+    extension_point: "workbench",
+    plugin_id: "demo.workbench.bounds",
+    version: "1.0.0",
+    display_name: "Bounds Check",
+    publisher: "YOAO",
+    license: "MIT",
+    protocol_version: "yoao-workbench/v1",
+    capabilities: ["workbench_panel"],
+    ui: {
+      panels: [
+        {
+          id: "bounds",
+          title: "Bounds",
+          slot: "workbench.inspector",
+          renderer: "webview",
+          contexts: ["annotate:image"],
+          sandbox: {
+            entry: "panel.worker.js",
+            media_type: "application/javascript",
+            sha256: DIGEST_A,
+            size_bytes: 64,
+            targets: ["web", "desktop"],
+            bridge_version: "1.1",
+            required_capabilities: ["summary.read", "action.focus_annotation"],
+            data_source: "task_summary",
+            summary_fields: { fields: ["label"] },
+            allowed_actions: ["focus_annotation"],
+          },
+        },
+      ],
+      rpc_methods: [],
+    },
+  };
+  assert.equal(contracts.validateManifest(validWorkbench).extension_point, "workbench");
+  for (const [key, val] of [
+    ["extension", {}],
+    ["extension", null],
+    ["entrypoint", null],
+    ["resource", null],
+    ["artifact", null],
+  ]) {
+    assert.throws(() => contracts.validateManifest({ ...validWorkbench, [key]: val }));
+    assert.throws(() => validateManifest({ ...validWorkbench, [key]: val }));
+  }
+  for (const [field, limit] of [
+    ["version", 64],
+    ["publisher", 128],
+    ["license", 128],
+    ["display_name", 128],
+    ["description", 512],
+  ]) {
+    assert.equal(
+      contracts.validateManifest({ ...validWorkbench, [field]: "x".repeat(limit) }).extension_point,
+      "workbench",
+    );
+    assert.throws(() =>
+      contracts.validateManifest({ ...validWorkbench, [field]: "x".repeat(limit + 1) }),
+    );
+  }
+
+  const savedBuffer = globalThis.Buffer;
+  globalThis.Buffer = undefined;
+  try {
+    const view = contracts.validateUiView(
+      contracts.uiView([contracts.markdown("中文多字节校验测试")], {
+        title: "中文标题",
+        summary: "摘要",
+      }),
+    );
+    assert.equal(view.protocol, "yoao-ui-view/v1");
+
+    const schemaOk = contracts.validateBoundedInputSchema({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        note: { type: "string", description: "中".repeat(20) },
+      },
+    });
+    assert.equal(schemaOk.type, "object");
+
+    const bigProps = {};
+    for (let i = 0; i < 32; i += 1) {
+      bigProps[`p${i}`] = { type: "string", description: "汉".repeat(200) };
+    }
+    assert.throws(
+      () =>
+        contracts.validateBoundedInputSchema({
+          type: "object",
+          additionalProperties: false,
+          properties: bigProps,
+        }),
+      /maximum serialized size/,
+    );
+
+    const fmtBase = {
+      manifest_schema: EXTENSION_MANIFEST_SCHEMA,
+      extension_point: "format_adapter",
+      plugin_id: "demo.format.utf8",
+      version: "0.1.0",
+      publisher: "YOAO",
+      license: "MIT",
+      protocol_version: FORMAT_ADAPTER_PROTOCOL_VERSION,
+      entrypoint: ["python", "-m", "demo.adapter"],
+      capabilities: ["import"],
+      extension: {
+        format_id: "utf8-demo",
+        adapter_version: "0.1.0",
+        media_types: ["image"],
+        import: {
+          accept: [".json"],
+          options: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              tag: { type: "string", enum: ["标签甲", "标签乙"] },
+            },
+          },
+        },
+      },
+    };
+    assert.equal(contracts.validateManifest(fmtBase).extension_point, "format_adapter");
+    const fmtOver = structuredClone(fmtBase);
+    const overProps = {};
+    for (let i = 0; i < 32; i += 1) {
+      overProps[`k${i}`] = {
+        type: "string",
+        enum: Array.from({ length: 10 }, (_, j) => `中文选项${i}_${j}_${"字".repeat(12)}`),
+      };
+    }
+    fmtOver.extension.import.options.properties = overProps;
+    assert.throws(() => contracts.validateManifest(fmtOver), /exceeds 8 KiB/);
+  } finally {
+    globalThis.Buffer = savedBuffer;
+  }
+});

@@ -32,3 +32,22 @@
   - Python `3.10`: `core` `72/72`、`mask` `41/41`、`inference` `399/399`，0 skipped
   - 旧轨道默认模式 `python3.11 scripts/ci/test-sdk-distributions.py`（保留 `plugin-tests` PyPI 锁）：PASS（25.82s）
 - 待远端验收项：GitHub Actions `CI / Plugin SDK 3.10|3.11|3.12` 与 `CI / Verdict` 实跑耗时与分位数统计。
+
+## 2027-01-01 · PR-2 本地验证 (`feat/plugin-sdk-repatriation-pr2`)
+
+- 协议与版本变更：
+  - `packages/python-sdk/src/yoao/_version.py` 升至 `0.24.0`，同步 4 份 `uv.lock`（保留 `plugin-tests` 旧 PyPI 锁直至 PR-5）。
+  - 格式适配器契约迁移至 `packages/python-sdk/contracts/plugin/format_adapter.py`，`apps/api/app/modules/labeling/format_adapter_contract.py` 改为显式重导出。
+  - Python 与 JS 插件 SDK 同步补齐 `workbench` 扩展点完整模型与 `yoao-plugin init --type workbench`，设备枚举统一为 `("cpu", "cuda", "mps")` 并拒绝 `rocm`。
+  - `@yoao/plugin-sdk` 拆分出零 `node:crypto` 的 `manifest-core.mjs`、`trainer-core.mjs` 与 `./contracts` 浏览器安全入口，`apps/web` 接入 `"@yoao/plugin-sdk": "workspace:*"` 并更新 `infra/docker/Dockerfile.web`（同步补充 `NODE_OPTIONS=--max-old-space-size=4096` 修复容器内 Vite 2 GB 默认堆溢出）。
+- 实测结果：
+  - `uv run --project packages/python-sdk python scripts/checks/check_plugin_sdk_contracts.py`: PASS（宿主、Python 插件 SDK、JS `./contracts`、Web 消费端四端一致）
+  - `pnpm --filter @yoao/plugin-sdk test`: `26 passed, 0 failed`
+  - `pnpm --filter web typecheck` 与 `pnpm --filter web lint`（6 项前端规则全检）: PASS
+  - `pnpm --filter web exec vitest run src/pages/Workbench/shell/SandboxPluginPanelHost.test.tsx src/pages/Workbench/shell/SandboxPluginPanelHost.runtime.test.ts src/pages/PluginMarket/ActiveThemePluginHost.test.tsx`: PASS
+  - `pnpm --filter web build` 生产构建（无 Node 外部化警告）：入口 chunk `225,642 B`（PR-1 基线）→ `225,679 B` gzip，增量 **`+37 B`**（远低于 5 KB 目标）。
+  - `scripts/ci/test-sdk-distributions.py --monorepo-plugin-sdk --target-python 3.12 --run-js`: `core` `75/75`、`mask` `41/41`、`inference` `399/399`、`javascript` `26/26`；仓外对安装后的 `@yoao/plugin-sdk/contracts` 与 `@yoao/plugin-sdk/sandbox` 分别执行 `esbuild --bundle --platform=browser` 均通过且 metafile 中零 `node:*` 引用。
+  - `docker build -f infra/docker/Dockerfile.web .`: 27/27 阶段构建成功（本地构建验证，未推送镜像，已清理临时镜像标签）。
+  - `node --test scripts/tests/plan-ci.test.mjs`: `15 passed`（含仅改 JS SDK 选中 `web`、`vitest`、`e2e_suites: ["smoke"]`）。
+  - `cd apps/api && .venv/bin/python -m pytest -q tests/test_format_adapter_stdio.py -k "not test_api_official_labelme"`: `10 passed, 1 skipped`。
+- 待单独实证项：需运行隔离浏览器会话的实机沙箱面板与主题视觉渲染验收（本轮仅在 jsdom/Vitest 与 Docker 构建验证）。

@@ -39,6 +39,7 @@ EXTENSION_POINTS = (
     "format_adapter",
     "trainer",
     "theme",
+    "workbench",
 )
 
 INFERENCE_PROTOCOL_VERSION = "yoao-inference/v2"
@@ -46,7 +47,7 @@ INFERENCE_WIRE_PROTOCOL_VERSION = "2.0"
 INFERENCE_EXECUTION_MODES = ("container", "direct", "uv_venv")
 TARGET_OS_VALUES = ("linux", "darwin", "windows")
 TARGET_ARCH_VALUES = ("amd64", "arm64")
-TARGET_DEVICE_VALUES = ("cpu", "cuda", "mps", "rocm")
+TARGET_DEVICE_VALUES = ("cpu", "cuda", "mps")
 TARGET_EXECUTION_MODES = ("container", "uv_venv")
 _NON_REDISTRIBUTABLE_LICENSES = frozenset({"unverified", "restricted", "proprietary"})
 INFERENCE_TASK_VALUES = (
@@ -107,6 +108,7 @@ _PROTOCOLS_BY_POINT: dict[str, tuple[str, ...]] = {
     "format_adapter": (FORMAT_ADAPTER_PROTOCOL_STDIO_V1,),
     "trainer": ("yoao-trainer/v1",),
     "theme": ("yoao-theme/v1",),
+    "workbench": ("yoao-workbench/v1",),
 }
 
 _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
@@ -114,6 +116,7 @@ _CAPABILITIES_BY_POINT: dict[str, frozenset[str]] = {
     "format_adapter": frozenset({"import", "export"}),
     "trainer": frozenset({"train", "evaluate", "preview", "export_weights"}),
     "theme": frozenset({"light", "dark", "theme.light", "theme.dark", "wcag-aa"}),
+    "workbench": frozenset({"workbench_panel"}),
 }
 
 
@@ -454,7 +457,7 @@ class CatalogTargetArtifactV1(BaseModel):
 
     os: Literal["linux", "darwin", "windows"] = "linux"
     arch: Literal["amd64", "arm64"]
-    device: Literal["cpu", "cuda", "mps", "rocm"] = "cpu"
+    device: Literal["cpu", "cuda", "mps"] = "cpu"
     execution_mode: Literal["container", "uv_venv"] = "container"
     python_version: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     artifact: StrictStr | None = Field(default=None, min_length=1, max_length=512)
@@ -934,6 +937,11 @@ class _WeightPlanV1(BaseModel):
         return hashlib.sha256(canonical).hexdigest()
 
 
+_WORKBENCH_FORBIDDEN_KEYS = frozenset(
+    {"extension", "entrypoint", "resource", "artifact"}
+)
+
+
 class ExtensionManifestV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -949,10 +957,18 @@ class ExtensionManifestV1(BaseModel):
                 raise ValueError(
                     f"manifest_schema must be {EXTENSION_MANIFEST_SCHEMA!r}"
                 )
+            if data.get("extension_point") == "workbench":
+                forbidden = sorted(_WORKBENCH_FORBIDDEN_KEYS & set(data))
+                if forbidden:
+                    raise ValueError(
+                        f"workbench manifest must not declare forbidden field(s): {', '.join(forbidden)}"
+                    )
         return data
 
     manifest_schema: Literal["yoao-extension-manifest/v1"]
-    extension_point: Literal["inference", "format_adapter", "trainer", "theme"]
+    extension_point: Literal[
+        "inference", "format_adapter", "trainer", "theme", "workbench"
+    ]
     plugin_id: StrictStr = Field(min_length=1, max_length=128)
     version: StrictStr = Field(min_length=1, max_length=128)
     display_name: StrictStr | None = None
@@ -997,7 +1013,7 @@ class ExtensionManifestV1(BaseModel):
         return (
             None
             if value is None
-            else _validate_printable_text(value, max_length=64, label="display_name")
+            else _validate_printable_text(value, max_length=128, label="display_name")
         )
 
     @field_validator("description")
@@ -1006,7 +1022,7 @@ class ExtensionManifestV1(BaseModel):
         return (
             None
             if value is None
-            else _validate_printable_text(value, max_length=280, label="description")
+            else _validate_printable_text(value, max_length=512, label="description")
         )
 
     @field_validator("homepage")
@@ -1058,10 +1074,28 @@ class ExtensionManifestV1(BaseModel):
             raise ValueError(
                 f"unsupported capabilities for {self.extension_point}: {sorted(invalid)}"
             )
-        if self.ui is not None and self.extension_point != "inference":
+        if self.ui is not None and self.extension_point not in {
+            "inference",
+            "workbench",
+        }:
             raise ValueError(
-                f"ui declaration is only supported for extension_point='inference', not {self.extension_point!r}"
+                f"ui declaration is only supported for inference or workbench, not {self.extension_point!r}"
             )
+        if self.extension_point == "workbench":
+            _validate_printable_text(self.version, max_length=64, label="version")
+            _validate_printable_text(self.publisher, max_length=128, label="publisher")
+            _validate_printable_text(self.license, max_length=128, label="license")
+            if len(self.capabilities) > 4:
+                raise ValueError("workbench capabilities must have at most 4 entries")
+        else:
+            if self.display_name is not None:
+                _validate_printable_text(
+                    self.display_name, max_length=64, label="display_name"
+                )
+            if self.description is not None:
+                _validate_printable_text(
+                    self.description, max_length=280, label="description"
+                )
         if self.extension_point == "inference":
             if "inference" not in self.capabilities:
                 raise ValueError(
@@ -1209,6 +1243,52 @@ class ExtensionManifestV1(BaseModel):
                 raise ValueError(
                     "direct inference manifest must not declare ui panels or RPC methods"
                 )
+            if self.ui is not None:
+                for panel in self.ui.panels:
+                    if (
+                        panel.renderer == "webview"
+                        and panel.sandbox is not None
+                        and panel.sandbox.get("data_source") != "backend_rpc"
+                    ):
+                        raise ValueError(
+                            "inference webviews require a read-only backend_rpc sandbox"
+                        )
+        elif self.extension_point == "workbench":
+            if self.ui is None:
+                raise ValueError("workbench manifest requires ui declaration")
+            if self.entrypoint is not None:
+                raise ValueError("workbench manifest must not declare entrypoint")
+            if self.resource is not None:
+                raise ValueError("workbench manifest must not declare resource")
+            if self.artifact is not None:
+                raise ValueError("workbench manifest must not carry an OCI artifact")
+            if self.extension:
+                raise ValueError("workbench manifest must not declare extension block")
+            if "workbench_panel" not in self.capabilities:
+                raise ValueError(
+                    "workbench manifest must include 'workbench_panel' capability"
+                )
+            if self.ui.rpc_methods:
+                raise ValueError("workbench manifest must not declare ui.rpc_methods")
+            for panel in self.ui.panels:
+                if panel.renderer != "webview" or panel.sandbox is None:
+                    raise ValueError(
+                        f"workbench panel {panel.id!r} must use renderer='webview' with a sandbox spec"
+                    )
+                if panel.sandbox.get("data_source") != "task_summary":
+                    raise ValueError(
+                        f"workbench panel {panel.id!r} must use sandbox.data_source='task_summary'"
+                    )
+                if (
+                    panel.methods
+                    or panel.proposal_methods
+                    or panel.initial_method is not None
+                    or panel.image_analysis is not None
+                    or panel.view_protocol is not None
+                ):
+                    raise ValueError(
+                        f"workbench panel {panel.id!r} must not declare RPC, proposal, or image_analysis bindings"
+                    )
         elif self.extension_point == "format_adapter":
             if not self.entrypoint:
                 raise ValueError("format_adapter manifest requires entrypoint")
@@ -1250,7 +1330,7 @@ class ExtensionManifestV1(BaseModel):
             raise ValueError(
                 "image manifest must not embed artifact before installation"
             )
-        if self.extension_point in {"format_adapter", "theme"}:
+        if self.extension_point in {"format_adapter", "theme", "workbench"}:
             raise ValueError(
                 f"{self.extension_point} manifest cannot bind an OCI artifact"
             )

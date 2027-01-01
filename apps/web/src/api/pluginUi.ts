@@ -1,5 +1,19 @@
 import { apiClient } from "./client";
 import { getActiveTaskLockToken } from "./tasks";
+import {
+  PLUGIN_UI_ACTION_KINDS,
+  PLUGIN_UI_HEATMAP_COLORMAPS,
+  PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
+  PLUGIN_UI_NODE_TYPES,
+  PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+  PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+  PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
+  PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
+  PLUGIN_UI_VIEW_MAX_DEPTH,
+  PLUGIN_UI_VIEW_MAX_NODES,
+  PLUGIN_UI_VIEW_PROTOCOL,
+  isBridgeVersionCompatible as isSdkBridgeVersionCompatible,
+} from "@yoao/plugin-sdk/contracts";
 import type {
   PluginUiMethodSummaryOut,
   PluginUiPanelDiscoveryOut,
@@ -74,34 +88,17 @@ export type PluginUiSupportedContext =
   | "review:image"
   | "review:video";
 
-export const PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1";
-export const PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL = "yoao-image-analysis/v1";
-export const PLUGIN_UI_SANDBOX_BRIDGE_VERSION = "1.1";
-export const PLUGIN_UI_SANDBOX_BASE_CAPABILITIES = [
-  "summary.read",
-  "rpc.read_only",
-  "action.focus_annotation",
-  "action.seek_frame",
-  "action.invoke_rpc",
-] as const;
-export const PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES = [
-  "image.analyze_read_only",
-  "overlay.heatmap_2d",
-] as const;
-export const PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES = [
-  ...PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
-  ...PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
-] as const;
-export const PLUGIN_UI_HEATMAP_COLORMAPS = [
-  "inferno",
-  "viridis",
-  "turbo",
-  "magma",
-  "jet",
-  "grayscale",
-] as const;
-export const PLUGIN_UI_MAX_DEPTH = 4;
-export const PLUGIN_UI_MAX_NODES = 200;
+export {
+  PLUGIN_UI_HEATMAP_COLORMAPS,
+  PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
+  PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+  PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+  PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
+  PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
+  PLUGIN_UI_VIEW_PROTOCOL,
+};
+export const PLUGIN_UI_MAX_DEPTH = PLUGIN_UI_VIEW_MAX_DEPTH;
+export const PLUGIN_UI_MAX_NODES = PLUGIN_UI_VIEW_MAX_NODES;
 
 export type SandboxTargetPlatform = "web" | "desktop";
 export type SandboxDataSource = "task_summary" | "backend_rpc";
@@ -397,26 +394,12 @@ export function isBridgeVersionCompatible(
   requiredVersion: string,
   hostVersion: string = PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
 ): boolean {
-  const reqMatch = /^(\d+)\.(\d+)$/.exec(requiredVersion);
-  const hostMatch = /^(\d+)\.(\d+)$/.exec(hostVersion);
-  if (!reqMatch || !hostMatch) return false;
-  return (
-    Number(reqMatch[1]) === Number(hostMatch[1]) && Number(hostMatch[2]) >= Number(reqMatch[2])
-  );
+  return isSdkBridgeVersionCompatible(requiredVersion, hostVersion);
 }
 
-const ALLOWED_NODE_TYPES = new Set([
-  "section",
-  "kv_list",
-  "table",
-  "metric_row",
-  "form",
-  "action_bar",
-  "alert",
-  "markdown",
-]);
+const ALLOWED_NODE_TYPES = new Set<string>(PLUGIN_UI_NODE_TYPES);
 
-const ALLOWED_ACTION_KINDS = new Set(["focus_annotation", "seek_frame", "invoke_rpc"]);
+const ALLOWED_ACTION_KINDS = new Set<string>(PLUGIN_UI_ACTION_KINDS);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);

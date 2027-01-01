@@ -385,14 +385,23 @@ export function planCi({
       continue;
     }
 
-    if (
-      path.startsWith("packages/plugin-sdk-python/") ||
-      path.startsWith("packages/plugin-sdk-js/")
-    ) {
+    if (path.startsWith("packages/plugin-sdk-python/")) {
       domains.add("plugin-sdk");
       needsLint = true;
       needsFullLint = true;
       needsPluginSdk = true;
+      continue;
+    }
+
+    if (path.startsWith("packages/plugin-sdk-js/")) {
+      domains.add("plugin-sdk");
+      domains.add("web");
+      needsLint = true;
+      needsFullLint = true;
+      needsPluginSdk = true;
+      needsWeb = true;
+      needsVitest = true;
+      needsSmoke = true;
       continue;
     }
 
