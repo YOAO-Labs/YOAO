@@ -162,6 +162,42 @@ describe("sandbox bootstrap", () => {
     expect(terminate).not.toHaveBeenCalled();
   });
 
+  it("keeps keyboard focus on the selected field as the worker changes adjacent controls", async () => {
+    const { root, doc, reply, requests } = await startSandbox(true);
+    const draw = (requestId: number, value: string) =>
+      reply({
+        type: "worker:render",
+        requestId,
+        payload: {
+          protocol: "yoao-sandbox-ui/v1",
+          root: {
+            type: "stack",
+            children: [
+              ...(value === "all" ? [{ type: "text", text: "全部结果" }] : []),
+              {
+                type: "select",
+                event_id: "scope",
+                label: "范围",
+                value,
+                options: [
+                  { value: "current", label: "当前项" },
+                  { value: "all", label: "全部" },
+                ],
+              },
+            ],
+          },
+        },
+      });
+    draw(1, "current");
+    const select = root.querySelector("select")!;
+    select.focus();
+    fireEvent.change(select, { target: { value: "all" } });
+    expect(requests[2]?.payload).toMatchObject({ event_id: "scope", value: "all" });
+    draw(2, "all");
+    expect(doc.activeElement).toBe(root.querySelector("select"));
+    expect(root.querySelector("select")?.value).toBe("all");
+  });
+
   it("does not let a replayed request satisfy the deadline for a later UI event", async () => {
     const { root, render, terminate } = await startSandbox(true);
     render("", 1);

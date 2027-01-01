@@ -561,6 +561,15 @@ function SandboxSession({
       data-testid="sandbox-panel-host"
       data-sandbox-state={ready ? "ready" : "handshaking"}
     >
+      {panel.image_analysis && (
+        <span className="sr-only" role="status">
+          {analysisRunning
+            ? "正在分析图片…"
+            : imageAnalysisState?.activeResult
+              ? `热图已生成。${imageAnalysisState.activeResult.summary ?? ""}`
+              : ""}
+        </span>
+      )}
       <div className="relative min-h-16 flex-1 overflow-hidden">
         {!ready && (
           <div className="absolute inset-0 z-base flex items-center justify-center gap-2 bg-background/80 text-xs text-muted-foreground">
@@ -600,7 +609,7 @@ function SandboxSession({
                 key={key}
                 type="button"
                 size="sm"
-                className="h-auto min-h-(--sc-ctrl-h-sm) max-w-full py-1 text-balance leading-(--sc-leading-sm) whitespace-normal wrap-anywhere"
+                className="h-auto min-h-(--sc-ctrl-h-sm) max-w-full py-1 text-balance leading-(--sc-leading-sm) whitespace-normal wrap-anywhere data-[agent-confirm]:w-full"
                 variant={
                   button.style === "primary"
                     ? "primary"
@@ -615,7 +624,16 @@ function SandboxSession({
                 data-agent-confirm={control.kind === "analyze_image" ? label : undefined}
                 data-testid={`sandbox-host-action-${button.id}`}
               >
-                {label}
+                {control.kind === "analyze_image" ? (
+                  <span>
+                    分析当前图片
+                    <span className="block text-xs leading-normal">
+                      发送给模型 <bdi>{control.request.model_id}</bdi>
+                    </span>
+                  </span>
+                ) : (
+                  label
+                )}
               </Button>
             );
           })}

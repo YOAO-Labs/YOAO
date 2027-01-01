@@ -589,6 +589,12 @@ export function buildWorkbenchLayoutProps(
   const sharedPluginAvailable = availablePluginPanelKeys.some(
     (key) => !detachedPluginPanelKeys.includes(key),
   );
+  const imageAnalysisOpen =
+    (workspaceUi.workspaceState.pluginPanelVisible && !!pluginBridge.imageAnalysisState) ||
+    (detachedPluginPanelKeys.length > 0 &&
+      pluginBridge.availablePanels.some(
+        (panel) => panel.image_analysis && detachedPluginPanelKeys.includes(pluginPanelKey(panel)),
+      ));
 
   return {
     workspace: {
@@ -1648,7 +1654,7 @@ export function buildWorkbenchLayoutProps(
     })(),
     floatingSelection: selectionCard,
     pet: {
-      enabled: s.workbenchConfig.common.petEnabled,
+      enabled: s.workbenchConfig.common.petEnabled && !imageAnalysisOpen,
       context: discussionAndPet.petContext,
       onExpand: workspaceUi.expandSelectionCard,
     },

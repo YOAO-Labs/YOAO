@@ -475,6 +475,7 @@ describe("SandboxPluginPanelHost", () => {
         }}
       />,
     );
+    expect(screen.getByRole("status")).toHaveTextContent("热图已生成。ok");
     expect(screen.getByTestId("sandbox-panel-iframe")).toBe(session.iframe);
     await waitFor(() =>
       expect(session.messages.filter((m) => m.type === "host:context").length).toBeGreaterThan(

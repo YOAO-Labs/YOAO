@@ -1648,7 +1648,11 @@ export function usePluginPanelSession(
           return;
         }
         setAnalysisStatus("error");
-        setAnalysisError(formatted.message);
+        setAnalysisError(
+          err instanceof TypeError && !navigator.onLine
+            ? "网络已断开，请恢复连接后点击「分析当前图片」。"
+            : formatted.message,
+        );
       } finally {
         if (analysisAbortRef.current === controller) analysisAbortRef.current = null;
       }

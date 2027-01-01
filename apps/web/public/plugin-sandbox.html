@@ -6,7 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'sha256-vYQ15+wf05Ldo1lM8z2xP5j5U3um2u8HNBE1RYICJco=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-l6uCfsEp/2eN7XUPHDzOejJPmZzy6GuTXNHH37pIGWE='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-Am48U3KFjYihMhn7d4oX5vz1ZpkdnTXk+x2BXN8qMF4=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-DdQcbYjbX1cSaZyHQq+9U6PJguR5HlGCdYou7qddVpA='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>YOAO Plugin Sandbox</title>
     <style>
@@ -15,6 +15,7 @@
         --sb-bg: #ffffff;
         --sb-surface: #f4f4f5;
         --sb-border: #e4e4e7;
+        --sb-control-border: #85858e;
         --sb-fg: #18181b;
         --sb-muted: #71717a;
         --sb-accent: #2563eb;
@@ -33,6 +34,7 @@
         --sb-bg: #18181b;
         --sb-surface: #27272a;
         --sb-border: #3f3f46;
+        --sb-control-border: #797983;
         --sb-fg: #f4f4f5;
         --sb-muted: #a1a1aa;
         --sb-accent: #3b82f6;
@@ -49,6 +51,10 @@
       * {
         box-sizing: border-box;
       }
+      html {
+        overscroll-behavior: contain;
+        scroll-padding-block: 10px;
+      }
       html,
       body {
         margin: 0;
@@ -62,11 +68,30 @@
           BlinkMacSystemFont,
           "Segoe UI",
           sans-serif;
-        font-size: 13px;
-        line-height: 18px;
+        font-size: 0.8125rem;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+        font-variant-numeric: tabular-nums;
+      }
+      body {
+        font-size: inherit;
       }
       #root {
         padding: 10px;
+      }
+      :focus-visible {
+        outline: 2px solid var(--sb-fg);
+        outline-offset: 2px;
+      }
+      .sb-stack > * {
+        min-inline-size: 0;
+        max-inline-size: 100%;
+      }
+      .sb-stack-h > .sb-field {
+        flex: 1 1 9.5em;
+      }
+      strong {
+        font-weight: 600;
       }
       .sb-stack {
         display: flex;
@@ -151,18 +176,26 @@
         gap: 4px;
       }
       .sb-label {
-        font-size: 12px;
+        font-size: 0.923em;
         color: var(--sb-muted);
       }
       .sb-input,
       .sb-select {
-        height: 28px;
-        padding: 0 8px;
+        min-inline-size: 0;
+        inline-size: 100%;
+        min-block-size: 28px;
+        padding-inline: 6px;
         border-radius: 6px;
-        border: 1px solid var(--sb-border);
+        border: 1px solid var(--sb-control-border);
         background: var(--sb-bg);
         color: var(--sb-fg);
         font: inherit;
+      }
+      .sb-input[type="range"] {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        accent-color: var(--sb-fg);
       }
       .sb-checkbox {
         display: inline-flex;
@@ -171,17 +204,19 @@
         cursor: pointer;
       }
       .sb-btn {
-        height: 28px;
-        padding: 0 10px;
+        min-block-size: 28px;
+        padding: 4px 8px;
         border-radius: 6px;
-        border: 1px solid var(--sb-border);
+        border: 1px solid var(--sb-control-border);
         background: var(--sb-surface);
         color: var(--sb-fg);
         font: inherit;
         cursor: pointer;
       }
-      .sb-btn:hover:not(:disabled) {
-        border-color: var(--sb-accent);
+      @media (hover: hover) {
+        .sb-btn:hover:not(:disabled) {
+          border-color: var(--sb-fg);
+        }
       }
       .sb-btn:disabled {
         opacity: 0.5;
@@ -442,14 +477,16 @@
             const active = document.activeElement;
             const rendered = renderNode(pendingRender.root, 1, { count: 0 }, current);
             if (rendered !== current) rootEl.replaceChildren(rendered);
-            if (active?.classList.contains("sb-input") && !active.isConnected) {
-              const next = Array.from(rootEl.querySelectorAll(".sb-input")).find(
-                (input) =>
-                  input.dataset.eventId === active.dataset.eventId && input.type === active.type,
+            if (active?.dataset.eventId && !active.isConnected) {
+              const next = Array.from(rootEl.querySelectorAll("[data-event-id]")).find(
+                (control) =>
+                  control.dataset.eventId === active.dataset.eventId &&
+                  control.tagName === active.tagName &&
+                  control.type === active.type,
               );
               if (next && !next.disabled) {
-                next.focus({ preventScroll: true });
-                if (active.selectionStart !== null) {
+                next.focus();
+                if (active.selectionStart != null) {
                   next.setSelectionRange(
                     active.selectionStart,
                     active.selectionEnd,
@@ -636,6 +673,7 @@
             }
             if (typeof node.value === "string") sel.value = node.value;
             if (typeof node.event_id === "string" && EVENT_ID_RE.test(node.event_id)) {
+              sel.dataset.eventId = node.event_id;
               sel.addEventListener("change", () =>
                 emitUiEvent(node.event_id, { value: sel.value }),
               );
@@ -651,6 +689,7 @@
             cb.checked = node.checked === true;
             cb.disabled = node.disabled === true;
             if (typeof node.event_id === "string" && EVENT_ID_RE.test(node.event_id)) {
+              cb.dataset.eventId = node.event_id;
               cb.addEventListener("change", () =>
                 emitUiEvent(node.event_id, { checked: cb.checked }),
               );
@@ -674,6 +713,7 @@
             btn.disabled = node.disabled === true;
             btn.textContent = typeof node.label === "string" ? node.label.slice(0, 64) : "";
             if (typeof node.event_id === "string" && EVENT_ID_RE.test(node.event_id)) {
+              btn.dataset.eventId = node.event_id;
               btn.addEventListener("click", () => emitUiEvent(node.event_id, { kind: "click" }));
             }
             return btn;
@@ -810,6 +850,7 @@
               ? node.tone
               : "info";
             div.className = "sb-alert sb-tone-" + tone;
+            if (tone === "danger") div.setAttribute("role", "alert");
             const strong = document.createElement("strong");
             strong.textContent = typeof node.title === "string" ? node.title.slice(0, 80) : "";
             div.appendChild(strong);

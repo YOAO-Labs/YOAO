@@ -346,6 +346,20 @@ describe("useWorkbenchPluginBridge read-only image analysis & heatmap lifecycle 
     expect(result.current.activeHeatmaps).toHaveLength(1);
   });
 
+  it("explains how to retry offline analysis and clears the error after recovery", async () => {
+    const { result } = await openAnalysisPanel();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      mockedApi.analyzeImage.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await act(() => result.current.runImageAnalysis(request));
+      expect(result.current.imageAnalysisState?.error).toMatch(/网络.*恢复连接.*分析当前图片/);
+    } finally {
+      online.mockRestore();
+    }
+    await act(() => result.current.runImageAnalysis(request));
+    expect(result.current.imageAnalysisState).toMatchObject({ status: "ready", error: null });
+  });
+
   it("clears results, stats and in-flight work on null, including a failed rerun", async () => {
     const { result } = await openAnalysisPanel();
     await act(() => result.current.runImageAnalysis(request));
