@@ -1,6 +1,15 @@
 import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
+import type { ActivePluginHeatmap } from "../../state/useWorkbenchPluginBridge";
 import type { CommitPolygonSlice } from "../../stage/usePolygonSlice";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useStore } from "zustand";
 import type { PlaybackDockPreference } from "@/api/auth";
@@ -9,6 +18,7 @@ import { useNeighborAnnotations } from "@/hooks/useNeighborAnnotations";
 import { taskOptions } from "@/hooks/workbenchOpeningQueries";
 import { useAuthStore } from "@/stores/authStore";
 import { ImagePlaybackDock } from "./ImagePlaybackDock";
+import { useImageComparison } from "./useImageComparison";
 import { useImageSceneMediaAdapter } from "./useImageSceneMediaAdapter";
 import type { SceneHeaderContext } from "../../playback/playbackDockModel";
 import {
@@ -91,6 +101,7 @@ export interface ImageWorkbenchProps {
   readOnly: boolean;
   fileUrl: string | null;
   imageSource?: WorkbenchImageSource | null;
+  onDisplayedImageChange?: (identity: string | null) => void;
   onRetryImagePyramid?: () => Promise<void>;
   mediaKey?: string | null;
   blurhash?: string | null;
@@ -135,6 +146,7 @@ export interface ImageWorkbenchProps {
       | { kind: "exemplar"; bbox: [number, number, number, number]; alt: boolean },
   ) => void;
   pluginCandidates?: readonly ProposalCandidateItemV1[];
+  pluginHeatmaps?: readonly ActivePluginHeatmap[];
   samCandidates: {
     id: string;
     type: "polygonlabels" | "rectanglelabels";
@@ -231,6 +243,7 @@ export function ImageWorkbench({
   readOnly,
   fileUrl,
   imageSource,
+  onDisplayedImageChange,
   onRetryImagePyramid,
   mediaKey,
   blurhash,
@@ -265,6 +278,7 @@ export function ImageWorkbench({
   onCommitRotateBbox,
   onSamPrompt,
   pluginCandidates,
+  pluginHeatmaps,
   samCandidates,
   samMaskRecords,
   onSelectSamMaskCandidate,
@@ -532,6 +546,15 @@ export function ImageWorkbench({
 
   const effectiveTaskId = playbackDisplayTarget?.taskId ?? committingTarget?.taskId ?? taskId;
   const isPreviewFrame = Boolean(effectiveTaskId && effectiveTaskId !== taskId);
+  const displayedImageIdentity =
+    !playbackActive && !isPreviewFrame && loadedImageIdentity === imageSource?.identity
+      ? loadedImageIdentity
+      : null;
+  useLayoutEffect(() => {
+    if (!displayedImageIdentity || !onDisplayedImageChange) return;
+    onDisplayedImageChange(displayedImageIdentity);
+    return () => onDisplayedImageChange(null);
+  }, [displayedImageIdentity, onDisplayedImageChange]);
   const previewTaskQuery = useQuery({
     ...taskOptions(effectiveTaskId ?? ""),
     enabled: isPreviewFrame,
@@ -874,6 +897,12 @@ export function ImageWorkbench({
     setFields: onWorkbenchConfigChange,
     lockedFields,
   } = useWorkbenchConfig(projectRenderingConfig);
+  const comparison = useImageComparison(
+    displayedImageIdentity,
+    workbenchConfig.image.cssImageFilter,
+    lockedFields.includes("cssImageFilter"),
+    pluginHeatmaps,
+  );
   const { byTask: neighborAnnotationsByTask } = useNeighborAnnotations(
     effectiveTaskId,
     workbenchConfig.common.crossFrameOverlayK,
@@ -1274,6 +1303,9 @@ export function ImageWorkbench({
           onCommitRotateBbox={onCommitRotateBbox}
           onSamPrompt={onSamPrompt}
           pluginCandidates={pluginCandidates}
+          mediaEnhance={comparison.mediaEnhance}
+          pluginHeatmaps={comparison.heatmaps}
+          showHeatmaps={comparison.showHeatmaps}
           samCandidates={samCandidates}
           samMaskRecords={samMaskRecords}
           onSelectSamMaskCandidate={onSelectSamMaskCandidate}
@@ -1335,13 +1367,18 @@ export function ImageWorkbench({
                   fileUrl={
                     imageSource?.kind === "single" ? imageSource.url : imageSource ? null : fileUrl
                   }
-                  bottom={12}
+                  bottom={comparison.control && stageGeom.vpSize.w < 512 ? 52 : 12}
                 />
               )}
               {overlays}
             </>
           }
         />
+        {comparison.control && (
+          <div className="absolute bottom-3 left-1/2 z-local-overlay flex w-max max-w-full -translate-x-1/2">
+            {comparison.control}
+          </div>
+        )}
       </div>
       <ImagePlaybackDock
         stageRootRef={stageRootRef}

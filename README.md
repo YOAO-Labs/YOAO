@@ -56,6 +56,8 @@ The workbench reads inference controls and model variants from `/setup`. For vid
 
 For custom workbench panels, enable `PLUGIN_SANDBOX_WEB_ENABLED` or `PLUGIN_SANDBOX_DESKTOP_ENABLED` on the API. Install a signed frontend package from a file or URL, then enable it for the intended projects. For managed inference, attach the signed panel archive during deployment or update instead. It contains `manifest.json`, `manifest.sig.json`, `backend-artifact.json` (the pinned image, or the uv source and lockfile digests), and the declared prebuilt `panel.worker.js` files. Use `POST /api/v1/admin/plugin-deployments/panel-preflight` to review the permissions before submitting `panel_bundle` with the deployment. Direct services cannot deliver panel scripts.
 
+Image analysis is opt-in. Opening a panel does not send the image. In annotation or review, the workbench identifies the model before sending a request to `POST /api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}`. Only the approved backend receives access to the current image. The sandbox can adjust the temporary heatmap without reading the image or modifying annotations.
+
 <table>
   <tr>
     <td width="33%" align="center">

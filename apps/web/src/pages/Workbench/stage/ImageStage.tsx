@@ -1,4 +1,5 @@
 import type { ProposalCandidateItemV1 } from "@/api/pluginUi";
+import type { ActivePluginHeatmap } from "../state/useWorkbenchPluginBridge";
 import { CopyableError } from "@/components/ui/CopyableError";
 import type { CommitPolygonSlice } from "./usePolygonSlice";
 import {
@@ -77,8 +78,7 @@ import type { RasterMaskRecordStatus } from "./shared/useRasterMaskRecords";
 import { KonvaImageTileLayer } from "./KonvaImageTileLayer";
 import {
   needsPixelEnhancementPass,
-  resolveMediaEnhanceFullParams,
-  useMediaEnhanceAdvanced,
+  type MediaEnhanceFullParams,
 } from "./shared/mediaImageEnhancer";
 import { LazyMediaGpuUnderlay } from "../engine-gpu/LazyMediaGpuUnderlay";
 import type {
@@ -101,6 +101,7 @@ import type { WorkbenchImageSource } from "./imagePyramid";
 import { useImageStageFit } from "./useImageStageFit";
 import type { RasterResourceCoordinator } from "./shared/rasterResourceCoordinator";
 import { ImageStageAnnotationsLayer } from "./image/ImageStageAnnotationsLayer";
+import { PluginHeatmapOverlay } from "./PluginHeatmapOverlay";
 import { ImageStageOverlayLayer, SamRefineButton } from "./image/ImageStageOverlayLayer";
 import { useImageGpuAnnotationBackend } from "./image/useImageGpuAnnotationBackend";
 import { useImageGpuHover } from "./image/useImageGpuHover";
@@ -188,6 +189,7 @@ interface ImageStageProps {
       | { kind: "exemplar"; bbox: [number, number, number, number]; alt: boolean },
   ) => void;
   pluginCandidates?: readonly ProposalCandidateItemV1[];
+  pluginHeatmaps?: readonly ActivePluginHeatmap[];
   samCandidates?: SamCandidateShape[];
   samMaskRecords?: readonly RasterMaskRenderRecord<"interactive">[];
   onSelectSamMaskCandidate?: (candidateId: string) => void;
@@ -213,7 +215,8 @@ interface ImageStageProps {
   underlayLayers?: React.ReactNode;
   onSelectUnderlay?: (imageX: number, imageY: number) => boolean;
   overlayLayers?: React.ReactNode;
-  cssImageFilterOverride?: string | null;
+  mediaEnhance: MediaEnhanceFullParams;
+  showHeatmaps?: boolean;
   polygonDraft?: PolygonDraftHandle;
   keypointDraft?: KeypointDraftHandle;
   keypointSchema?: KeypointSchema | null;
@@ -319,6 +322,7 @@ export function ImageStage({
   onCommitRotateBbox,
   onSamPrompt,
   pluginCandidates,
+  pluginHeatmaps,
   samCandidates,
   samMaskRecords = EMPTY_SAM_MASK_RECORDS,
   onSelectSamMaskCandidate,
@@ -335,7 +339,8 @@ export function ImageStage({
   underlayLayers,
   onSelectUnderlay,
   overlayLayers,
-  cssImageFilterOverride,
+  mediaEnhance: mediaEnhanceParams,
+  showHeatmaps = true,
   polygonDraft,
   keypointDraft,
   keypointSchema,
@@ -404,15 +409,6 @@ export function ImageStage({
   const objectColorState = useObjectColorMode();
   const [gpuUnderlayPresenting, setGpuUnderlayPresenting] = useState(false);
   const [gpuPickController, setGpuPickController] = useState<GpuStagePickController | null>(null);
-  const mediaEnhanceAdvanced = useMediaEnhanceAdvanced();
-  const effectiveCssImageFilter =
-    cssImageFilterOverride !== undefined
-      ? (cssImageFilterOverride ?? "")
-      : workbenchConfig.image.cssImageFilter;
-  const mediaEnhanceParams = useMemo(
-    () => resolveMediaEnhanceFullParams(effectiveCssImageFilter, mediaEnhanceAdvanced),
-    [effectiveCssImageFilter, mediaEnhanceAdvanced],
-  );
   const vpRef = useRef(vp);
   vpRef.current = vp;
   const userBoxesRef = useRef(userBoxes);
@@ -814,13 +810,15 @@ export function ImageStage({
     onCanvasStrokeCommit,
   });
 
+  const gpuAnnotationsEnabled =
+    unifiedGpuEnabled && Boolean(resolvedImageSource) && !pluginHeatmaps?.length;
   const {
     backend: gpuAnnotationBackend,
     reportBackend: reportGpuAnnotationBackend,
     promotedIds: gpuActiveOverlayIds,
     konvaAnnotationIds,
   } = useImageGpuAnnotationBackend({
-    enabled: unifiedGpuEnabled && Boolean(resolvedImageSource),
+    enabled: gpuAnnotationsEnabled,
     selectedId,
     selectedIds: selSet,
     draggedId: drag && "id" in drag ? drag.id : undefined,
@@ -1308,7 +1306,7 @@ export function ImageStage({
   const gpuCompareTiles = useMaskCompareViewportTiles(
     maskCompareStore,
     gpuCompareViewport,
-    unifiedGpuEnabled && gpuVectorActive,
+    gpuVectorActive,
   );
   const gpuHandlesTiledMaskEditor =
     !maskCompareActive &&
@@ -1316,7 +1314,7 @@ export function ImageStage({
     Boolean(maskEditor?.active && maskEditor.backend === "tiled" && !tiledMaskOverviewRecord);
 
   const gpuVectorSceneInput = useMemo<MediaGpuVectorSceneInput | null>(() => {
-    if (!unifiedGpuEnabled || imgW <= 0 || imgH <= 0) return null;
+    if (!gpuAnnotationsEnabled || imgW <= 0 || imgH <= 0) return null;
     return {
       imgW,
       imgH,
@@ -1342,13 +1340,13 @@ export function ImageStage({
     objectColorState,
     selSet,
     siblingHighlightChildBoxes,
-    unifiedGpuEnabled,
+    gpuAnnotationsEnabled,
     visibleSortedUserBoxes,
     workbenchConfig.image.fadedOpacity,
   ]);
 
   const gpuMaskSceneInput = useMemo<MediaGpuMaskSceneInput | null>(() => {
-    if (!unifiedGpuEnabled || imgW <= 0 || imgH <= 0) return null;
+    if (!gpuAnnotationsEnabled || imgW <= 0 || imgH <= 0) return null;
     return {
       imgW,
       imgH,
@@ -1382,7 +1380,7 @@ export function ImageStage({
     maskEditor?.tiledTiles,
     maskEditorColor,
     objectColorState,
-    unifiedGpuEnabled,
+    gpuAnnotationsEnabled,
     userBoxById,
     workbenchConfig.image.fadedOpacity,
   ]);
@@ -1613,6 +1611,12 @@ export function ImageStage({
                   imageSmoothingEnabled={workbenchConfig.image.smoothImage}
                 />
               )}
+            </Layer>
+          )}
+
+          {!!pluginHeatmaps?.length && (
+            <Layer name="plugin-heatmaps" listening={false} visible={showHeatmaps}>
+              <PluginHeatmapOverlay heatmaps={pluginHeatmaps} width={imgW} height={imgH} />
             </Layer>
           )}
 

@@ -259,6 +259,7 @@ export interface BuildWorkbenchLayoutPropsParams {
   workbenchImageSource: NonNullable<
     ComponentProps<typeof WorkbenchLayout>["stageHost"]["image"]
   >["imageSource"];
+  onDisplayedImageChange?: (identity: string | null) => void;
   workbenchImagePreview: string | null;
   imageMediaKey: string | null;
   blurhash: string | null;
@@ -495,6 +496,7 @@ export function buildWorkbenchLayoutProps(
     imageRasterMasksRetry,
     fileUrl,
     workbenchImageSource,
+    onDisplayedImageChange,
     workbenchImagePreview,
     imageMediaKey,
     blurhash,
@@ -864,6 +866,7 @@ export function buildWorkbenchLayoutProps(
       common: {
         stageKind,
         pluginCandidates: pluginBridge.previewCandidates,
+        pluginHeatmaps: pluginBridge.activeHeatmaps,
         maskCompareStore: maskQcReview.store,
         taskId: taskId ?? null,
         readOnly: isLockedForActions || (!!continuousCreation && !continuousCreation.className),
@@ -1175,6 +1178,7 @@ export function buildWorkbenchLayoutProps(
         maskReadOnly: maskDomain.imageMaskInteractionBlocked,
         fileUrl,
         imageSource: workbenchImageSource,
+        onDisplayedImageChange,
         onRetryImagePyramid: retryWorkbenchImagePyramid,
         mediaKey: imageMediaKey,
         blurhash,

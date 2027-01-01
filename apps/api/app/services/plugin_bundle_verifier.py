@@ -78,6 +78,7 @@ _ACTION_LABELS: dict[str, str] = {
     "focus_annotation": "请求工作台定位到标注",
     "seek_frame": "请求工作台跳转到指定视频帧",
     "invoke_rpc": "请求调用已批准的只读插件方法",
+    "analyze_image": "仅在用户主动触发时分析当前图片并叠加只读二维热图",
 }
 
 
@@ -271,6 +272,7 @@ def build_install_confirmation_prompt(
     targets_set: set[str] = set()
     bridge_versions: set[str] = set()
     capabilities_set: set[str] = set()
+    receives_current_image = False
 
     for panel in panels:
         sb = panel.get("sandbox") or {}
@@ -290,9 +292,17 @@ def build_install_confirmation_prompt(
             if txt not in data_access:
                 data_access.append(txt)
         if sb.get("data_source") == "backend_rpc":
-            txt = "经平台转发的当前任务授权标注摘要（最多 200 条）"
-            if txt not in data_access:
-                data_access.append(txt)
+            if panel.get("methods"):
+                txt = "经平台转发的当前任务授权标注摘要（最多 200 条）"
+                if txt not in data_access:
+                    data_access.append(txt)
+            if panel.get("image_analysis") is not None or (
+                "image.analyze_read_only" in (sb.get("required_capabilities") or ())
+            ):
+                receives_current_image = True
+                txt = "当前任务的原图（仅在用户主动发起分析时由平台发送给插件后端，沙箱无法读取原图）"
+                if txt not in data_access:
+                    data_access.append(txt)
         for act in sb.get("allowed_actions") or ():
             lbl = _ACTION_LABELS.get(str(act), str(act))
             if lbl not in actions:
@@ -314,10 +324,16 @@ def build_install_confirmation_prompt(
         if verification.publisher_verified
         else "发布者身份未经核实，请仅在信任来源时安装。"
     )
-    summary = (
-        f"{runtime_notice}项目启用后，面板可读取：{data_desc}；"
-        f"可执行：{action_desc}；不能直接修改标注或读取原图/凭据。{trust_notice}"
-    )
+    if receives_current_image:
+        summary = (
+            f"{runtime_notice}项目启用后，仅在用户主动发起分析时，插件后端将接收当前图片并返回只读热图结果；"
+            f"可读取：{data_desc}；可执行：{action_desc}；面板沙箱本身不能读取原图、媒体地址或凭据，且不能修改标注。{trust_notice}"
+        )
+    else:
+        summary = (
+            f"{runtime_notice}项目启用后，面板可读取：{data_desc}；"
+            f"可执行：{action_desc}；不能直接修改标注或读取原图/凭据。{trust_notice}"
+        )
 
     can_install = verification.status in ("verified", "unverified_confirmable")
     risk_level: Literal["low", "medium", "blocked"] = (

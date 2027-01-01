@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { PluginUiActionTarget, PluginUiPanelDiscoveryItem } from "../../../api/pluginUi";
@@ -80,6 +80,10 @@ interface WorkerContext {
     action_refs: { ref: string }[];
     tables: { rows: { action_ref: string }[] }[];
   };
+  image_analysis?: {
+    status: string;
+    active_result: { result_ref: string } | null;
+  };
 }
 
 interface LoadedDocument {
@@ -128,7 +132,7 @@ async function handshake(earlyLoad?: LoadedDocument) {
     send("sandbox:ready");
     await vi.waitFor(() => expect(messages[1]?.type).toBe("host:context"), { interval: 1 });
   });
-  return { iframe, context: messages[1].payload, send, envelope };
+  return { iframe, context: messages[1].payload, send, envelope, messages };
 }
 
 describe("SandboxPluginPanelHost", () => {
@@ -339,5 +343,220 @@ describe("SandboxPluginPanelHost", () => {
     expect(second.context.summary.items[0].action_ref).not.toBe(
       first.context.summary.items[0].action_ref,
     );
+  });
+
+  it("renders user-initiated analyze_image host actions, forwards heatmap_display, and pushes analysis status without remounting the iframe", async () => {
+    const onRunImageAnalysis = vi.fn().mockResolvedValue(undefined);
+    const onUpdateHeatmapDisplay = vi.fn();
+    const defaults = panelProps();
+    const base: SandboxPluginPanelHostProps = {
+      ...defaults,
+      panel: {
+        ...defaults.panel,
+        methods: [],
+        initial_method: null,
+        view_protocol: null,
+        sandbox: {
+          ...defaults.panel.sandbox!,
+          data_source: "backend_rpc",
+          summary_fields: null,
+          bridge_version: "1.1",
+          required_capabilities: ["image.analyze_read_only", "overlay.heatmap_2d"],
+          allowed_actions: ["analyze_image"],
+        },
+        image_analysis: {
+          protocol: "yoao-image-analysis/v1",
+          method: "analyze_heatmap",
+          output_types: ["heatmap_2d"],
+          models: [
+            {
+              model_id: "classifier-r50",
+              output_types: ["heatmap_2d"],
+              target_groups: [
+                {
+                  key: "target_class",
+                  label: "类别",
+                  required: true,
+                  default: "cat",
+                  options: [
+                    { value: "cat", label: "猫" },
+                    { value: "dog", label: "狗" },
+                  ],
+                },
+              ],
+              supported_colormaps: ["inferno", "viridis"],
+              default_colormap: "inferno",
+              default_opacity: 0.55,
+            },
+            { model_id: "classifier-r18" },
+          ],
+        },
+      },
+      contextPayload: {
+        data_source: "image_analysis",
+        image_analysis: {
+          protocol: "yoao-image-analysis/v1",
+          output_types: ["heatmap_2d"],
+          models: [],
+        },
+      },
+      actionTargets: [],
+      imageAnalysisState: { status: "idle", error: null, activeResult: null, display: null },
+      onRunImageAnalysis,
+      onUpdateHeatmapDisplay,
+    };
+
+    const { rerender } = render(<SandboxPluginPanelHost {...base} />);
+    const session = await handshake();
+    expect(session.context.image_analysis?.status).toBe("idle");
+    expect(onRunImageAnalysis).not.toHaveBeenCalled();
+
+    session.send("sandbox:rendered", {
+      host_actions: [
+        {
+          id: "bad-model",
+          label: "非法模型",
+          kind: "analyze_image",
+          model_id: "unknown-model",
+          target: {},
+          params: {},
+        },
+        {
+          id: "gen-hm",
+          label: "查看帮助",
+          kind: "analyze_image",
+          model_id: "classifier-r50",
+          target: {},
+          params: {},
+          style: "primary",
+        },
+      ],
+      heatmap_display: {
+        result_ref: "hm_1",
+        visible: true,
+        colormap: "viridis",
+        opacity: 0.7,
+      },
+    });
+    await waitFor(() =>
+      expect(onUpdateHeatmapDisplay).toHaveBeenCalledWith({
+        result_ref: "hm_1",
+        visible: true,
+        colormap: "viridis",
+        opacity: 0.7,
+      }),
+    );
+    expect(screen.queryByTestId("sandbox-host-action-bad-model")).toBeNull();
+    expect(screen.queryByRole("button", { name: "查看帮助" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /分析当前图片.*classifier-r50/ }));
+    await waitFor(() =>
+      expect(onRunImageAnalysis).toHaveBeenCalledWith({
+        model_id: "classifier-r50",
+        target: { target_class: "cat" },
+        params: {},
+      }),
+    );
+
+    const beforeCount = session.messages.filter((m) => m.type === "host:context").length;
+    rerender(
+      <SandboxPluginPanelHost
+        {...base}
+        imageAnalysisState={{
+          status: "ready",
+          error: null,
+          activeResult: {
+            result_ref: "hm_1",
+            model_id: "classifier-r50",
+            target: { target_class: "cat" },
+            summary: "ok",
+            stats: { min: 0, max: 1, mean: 0.4, nonzero_fraction: 0.6 },
+          },
+          display: { visible: true, colormap: "inferno", opacity: 0.55 },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("sandbox-panel-iframe")).toBe(session.iframe);
+    await waitFor(() =>
+      expect(session.messages.filter((m) => m.type === "host:context").length).toBeGreaterThan(
+        beforeCount,
+      ),
+    );
+    const contextMessages = session.messages.filter((m) => m.type === "host:context");
+    const lastContext = contextMessages[contextMessages.length - 1];
+    expect(lastContext?.payload.image_analysis?.status).toBe("ready");
+    expect(lastContext?.payload.image_analysis?.active_result?.result_ref).toBe("hm_1");
+
+    const choose = (model_id: string, target: Record<string, string>) =>
+      session.send("sandbox:rendered", {
+        host_actions: [{ id: "gen-hm", kind: "analyze_image", label: "帮助", model_id, target }],
+      });
+    onUpdateHeatmapDisplay.mockClear();
+    choose("classifier-r50", { target_class: "cat" });
+    choose("classifier-r50", { target_class: "dog" });
+    await waitFor(() => expect(onUpdateHeatmapDisplay).toHaveBeenCalledWith(null));
+    expect(onUpdateHeatmapDisplay).toHaveBeenCalledTimes(1);
+    expect(onRunImageAnalysis).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /分析当前图片.*classifier-r50/ }));
+    expect(onRunImageAnalysis).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target: { target_class: "dog" } }),
+    );
+    onUpdateHeatmapDisplay.mockClear();
+    choose("classifier-r18", {});
+    await waitFor(() => expect(onUpdateHeatmapDisplay).toHaveBeenCalledWith(null));
+    expect(onRunImageAnalysis).toHaveBeenCalledTimes(2);
+
+    onUpdateHeatmapDisplay.mockClear();
+    session.send("sandbox:rendered", { heatmap_display: null });
+    await waitFor(() => expect(onUpdateHeatmapDisplay).toHaveBeenCalledWith(null));
+    onUpdateHeatmapDisplay.mockClear();
+    session.send("sandbox:error", { message: "worker_response_timeout" });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(onUpdateHeatmapDisplay).toHaveBeenCalledWith(null);
+  });
+
+  it("keeps ordinary host actions available when image analysis is unavailable", async () => {
+    const props = panelProps();
+    const panel: PluginUiPanelDiscoveryItem = {
+      ...SAMPLE_PANEL,
+      contexts: ["annotate:image", "annotate:video"],
+      methods: ["inspect"],
+      initial_method: "inspect",
+      sandbox: {
+        ...SAMPLE_PANEL.sandbox!,
+        data_source: "backend_rpc",
+        allowed_actions: ["invoke_rpc", "analyze_image"],
+        required_capabilities: ["image.analyze_read_only", "overlay.heatmap_2d", "rpc.read_only"],
+      },
+      image_analysis: { method: "analyze", models: [{ model_id: "classifier-r50" }] },
+    };
+    const onRunImageAnalysis = vi.fn();
+    render(
+      <SandboxPluginPanelHost
+        {...props}
+        panel={panel}
+        imageAnalysisState={null}
+        onRunImageAnalysis={onRunImageAnalysis}
+        contextPayload={{
+          data_source: "backend_rpc",
+          view: { action_refs: [{ ref: "inspect" }], tables: [] },
+        }}
+        actionTargets={[{ ref: "inspect", kind: "invoke_rpc", method: "inspect" }]}
+      />,
+    );
+    const { context, send } = await handshake();
+    send("sandbox:rendered", {
+      host_actions: [
+        { id: "rpc", label: "查看", action_ref: context.view.action_refs[0].ref },
+        { id: "hm", label: "帮助", kind: "analyze_image", model_id: "classifier-r50" },
+      ],
+    });
+    const rpc = await screen.findByRole("button", { name: /inspect/ });
+    expect(screen.queryByTestId("sandbox-host-action-hm")).toBeNull();
+    await act(async () => {
+      fireEvent.click(rpc);
+    });
+    expect(props.onExecuteAction).toHaveBeenCalledTimes(1);
+    expect(onRunImageAnalysis).not.toHaveBeenCalled();
   });
 });

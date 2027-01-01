@@ -60,16 +60,14 @@ import {
   ViewportHeaderScrubControl,
   ViewportHeaderToggle,
 } from "./ViewportDisplayHeader";
-import {
-  MEDIA_ENHANCE_PRESETS,
-  parseCssImageFilter,
-  serializeCssImageFilter,
-} from "./workbenchDisplayControls.helpers";
+import { MEDIA_ENHANCE_PRESETS, serializeCssImageFilter } from "./workbenchDisplayControls.helpers";
 import {
   resetMediaEnhanceAdvanced,
   setMediaEnhanceGamma,
   updateMediaEnhanceClahe,
-  useMediaEnhanceAdvanced,
+  isMediaEnhancementActive,
+  needsPixelEnhancementPass,
+  useMediaEnhanceParams,
 } from "../stage/shared/mediaImageEnhancer";
 
 const CTL_BTN =
@@ -329,20 +327,16 @@ export function MediaEnhanceDisplayControl({
   inPopover: boolean;
 }) {
   const locked = lockedFields.includes("cssImageFilter");
-  const parsed = parseCssImageFilter(image.cssImageFilter);
-  const advanced = useMediaEnhanceAdvanced();
-  const active =
-    image.cssImageFilter.trim().length > 0 ||
-    Math.abs(advanced.gamma - 1) >= 0.01 ||
-    advanced.clahe.enabled;
+  const params = useMediaEnhanceParams(image.cssImageFilter);
+  const active = isMediaEnhancementActive(params);
 
   const applyParams = (
     patch: Partial<{ brightness: number; contrast: number; invert: boolean }>,
   ) => {
     const next = serializeCssImageFilter({
-      brightness: patch.brightness ?? parsed.brightness,
-      contrast: patch.contrast ?? parsed.contrast,
-      invert: patch.invert ?? parsed.invert,
+      brightness: patch.brightness ?? params.brightness,
+      contrast: patch.contrast ?? params.contrast,
+      invert: patch.invert ?? params.invert,
     });
     onConfigChange({ image: { cssImageFilter: next } });
   };
@@ -352,10 +346,9 @@ export function MediaEnhanceDisplayControl({
     resetMediaEnhanceAdvanced();
   };
 
-  const activePresetId =
-    !advanced.clahe.enabled && Math.abs(advanced.gamma - 1) < 0.01
-      ? (MEDIA_ENHANCE_PRESETS.find((p) => p.filter === image.cssImageFilter.trim())?.id ?? "")
-      : "";
+  const activePresetId = needsPixelEnhancementPass(params)
+    ? ""
+    : (MEDIA_ENHANCE_PRESETS.find((p) => p.filter === params.rawCssFilter)?.id ?? "");
 
   const body = (
     <div className="flex flex-col gap-2">
@@ -396,7 +389,7 @@ export function MediaEnhanceDisplayControl({
         <span className="flex items-center justify-between text-muted-foreground">
           <span>亮度</span>
           <span className="font-sans tabular-nums text-foreground">
-            {Math.round(parsed.brightness * 100)}%
+            {Math.round(params.brightness * 100)}%
           </span>
         </span>
         <input
@@ -406,7 +399,7 @@ export function MediaEnhanceDisplayControl({
           max={2}
           step={0.05}
           disabled={locked}
-          value={parsed.brightness}
+          value={params.brightness}
           onChange={(e) => applyParams({ brightness: Number(e.target.value) })}
           className="h-1.5 w-full accent-foreground"
         />
@@ -416,7 +409,7 @@ export function MediaEnhanceDisplayControl({
         <span className="flex items-center justify-between text-muted-foreground">
           <span>对比度</span>
           <span className="font-sans tabular-nums text-foreground">
-            {Math.round(parsed.contrast * 100)}%
+            {Math.round(params.contrast * 100)}%
           </span>
         </span>
         <input
@@ -426,7 +419,7 @@ export function MediaEnhanceDisplayControl({
           max={2}
           step={0.05}
           disabled={locked}
-          value={parsed.contrast}
+          value={params.contrast}
           onChange={(e) => applyParams({ contrast: Number(e.target.value) })}
           className="h-1.5 w-full accent-foreground"
         />
@@ -435,9 +428,7 @@ export function MediaEnhanceDisplayControl({
       <label className="flex flex-col gap-1 text-xs">
         <span className="flex items-center justify-between text-muted-foreground">
           <span>Gamma</span>
-          <span className="font-sans tabular-nums text-foreground">
-            {advanced.gamma.toFixed(2)}
-          </span>
+          <span className="font-sans tabular-nums text-foreground">{params.gamma.toFixed(2)}</span>
         </span>
         <input
           type="range"
@@ -446,7 +437,7 @@ export function MediaEnhanceDisplayControl({
           max={2.5}
           step={0.05}
           disabled={locked}
-          value={advanced.gamma}
+          value={params.gamma}
           onChange={(e) => setMediaEnhanceGamma(Number(e.target.value))}
           className="h-1.5 w-full accent-foreground"
         />
@@ -455,18 +446,18 @@ export function MediaEnhanceDisplayControl({
       <div className="flex flex-col gap-2 border-t border-border pt-2">
         <DisplaySwitchRow
           label="CLAHE 局部对比度"
-          checked={advanced.clahe.enabled}
+          checked={params.clahe.enabled}
           disabled={locked}
           title={locked ? "由项目渲染配置锁定" : undefined}
           onCheckedChange={(enabled) => updateMediaEnhanceClahe({ enabled })}
         />
-        {advanced.clahe.enabled && (
+        {params.clahe.enabled && (
           <>
             <label className="flex flex-col gap-1 text-xs">
               <span className="flex items-center justify-between text-muted-foreground">
                 <span>裁剪上限</span>
                 <span className="font-sans tabular-nums text-foreground">
-                  {advanced.clahe.clipLimit.toFixed(1)}
+                  {params.clahe.clipLimit.toFixed(1)}
                 </span>
               </span>
               <input
@@ -476,7 +467,7 @@ export function MediaEnhanceDisplayControl({
                 max={6}
                 step={0.5}
                 disabled={locked}
-                value={advanced.clahe.clipLimit}
+                value={params.clahe.clipLimit}
                 onChange={(e) => updateMediaEnhanceClahe({ clipLimit: Number(e.target.value) })}
                 className="h-1.5 w-full accent-foreground"
               />
@@ -485,7 +476,7 @@ export function MediaEnhanceDisplayControl({
               <span className="text-muted-foreground">网格分块</span>
               <DisplaySegmentedChoice
                 ariaLabel="CLAHE 网格分块"
-                value={advanced.clahe.tilesX}
+                value={params.clahe.tilesX}
                 fullWidth={false}
                 options={([4, 8, 12] as const).map((grid) => ({
                   value: grid,
@@ -499,7 +490,7 @@ export function MediaEnhanceDisplayControl({
         )}
         <DisplaySwitchRow
           label="反色显示"
-          checked={parsed.invert}
+          checked={params.invert}
           disabled={locked}
           title={locked ? "由项目渲染配置锁定" : undefined}
           onCheckedChange={(invert) => applyParams({ invert })}
@@ -525,7 +516,7 @@ export function MediaEnhanceDisplayControl({
         data-testid="viewport-ctl-media-enhance"
       >
         <Contrast className="size-3.5" aria-hidden="true" />
-        <span>{advanced.clahe.enabled ? "CLAHE" : "滤镜"}</span>
+        <span>{params.clahe.enabled ? "CLAHE" : "滤镜"}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-(--sc-pad-box-x)">
         <div className="flex flex-col gap-2">

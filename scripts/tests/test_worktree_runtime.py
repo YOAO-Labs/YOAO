@@ -81,6 +81,19 @@ class WorktreeRuntimeTests(unittest.TestCase):
         self.assertEqual(test_opts.mode, "test")
         self.assertTrue(test_opts.with_fixture_store)
 
+    def test_manual_inference_requires_an_isolated_environment_and_health_worker(self):
+        for args in (
+            ["up", "--mode", "dev", "--with-worker"],
+            ["up", "--mode", "test", "--with-worker"],
+            ["up", "--mode", "e2e"],
+            ["init", "--mode", "e2e"],
+        ):
+            with (
+                self.subTest(args=args),
+                self.assertRaisesRegex(runtime.WorktreeError, "--with-inference"),
+            ):
+                runtime.parse_arguments([*args, "--with-inference"])
+
     def test_finish_prepared_destruction_clears_all_role_credentials_and_dirs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

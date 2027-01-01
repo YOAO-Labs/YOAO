@@ -9,6 +9,10 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .image_analysis import (
+    PLUGIN_UI_IMAGE_ANALYSIS_OUTPUT_TYPES,
+    PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
+)
 from .manifest import PluginUiManifestV1
 from .rpc import (
     PLUGIN_UI_CONTEXTS,
@@ -19,8 +23,8 @@ from .rpc import (
     PLUGIN_UI_VIEW_PROTOCOL,
 )
 from .sandbox import (
-    PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
     PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+    PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
     PLUGIN_UI_SANDBOX_TARGETS,
     is_bridge_version_compatible,
 )
@@ -46,7 +50,7 @@ def check_plugin_ui_compatibility(
     raw_ui: Any,
     *,
     host_bridge_version: str = PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
-    host_capabilities: Collection[str] = PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+    host_capabilities: Collection[str] = PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
     supported_targets: Collection[str] = PLUGIN_UI_SANDBOX_TARGETS,
     allow_webview: bool = True,
 ) -> PluginUiCompatibilityReport:
@@ -141,6 +145,24 @@ def check_plugin_ui_compatibility(
                             f"target_platform:{','.join(sorted(str(t) for t in targets))}"
                         )
                         unsupported.append(f"panels[{idx}].sandbox.targets={targets}")
+            image_analysis = panel.get("image_analysis")
+            if isinstance(image_analysis, Mapping):
+                ia_proto = image_analysis.get(
+                    "protocol", PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL
+                )
+                if ia_proto != PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL:
+                    missing.append(f"analysis_protocol:{ia_proto}")
+                    unsupported.append(
+                        f"panels[{idx}].image_analysis.protocol={ia_proto}"
+                    )
+                ia_outputs = image_analysis.get("output_types")
+                if isinstance(ia_outputs, list):
+                    for out_type in ia_outputs:
+                        if out_type not in PLUGIN_UI_IMAGE_ANALYSIS_OUTPUT_TYPES:
+                            missing.append(f"analysis_output:{out_type}")
+                            unsupported.append(
+                                f"panels[{idx}].image_analysis.output_types:{out_type}"
+                            )
 
     raw_methods = raw_ui.get("rpc_methods")
     if isinstance(raw_methods, list):
@@ -159,9 +181,22 @@ def check_plugin_ui_compatibility(
                 missing.append(f"output_kind:{output_kind}")
                 unsupported.append(f"rpc_methods[{idx}].output_kind={output_kind}")
             protocol = method.get("view_protocol", PLUGIN_UI_VIEW_PROTOCOL)
-            if protocol != PLUGIN_UI_VIEW_PROTOCOL:
+            if (
+                output_kind != "image_analysis_heatmap"
+                and protocol is not None
+                and protocol != PLUGIN_UI_VIEW_PROTOCOL
+            ):
                 missing.append(f"view_protocol:{protocol}")
                 unsupported.append(f"rpc_methods[{idx}].view_protocol={protocol}")
+            analysis_protocol = method.get("analysis_protocol")
+            if (
+                analysis_protocol is not None
+                and analysis_protocol != PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL
+            ):
+                missing.append(f"analysis_protocol:{analysis_protocol}")
+                unsupported.append(
+                    f"rpc_methods[{idx}].analysis_protocol={analysis_protocol}"
+                )
             proposal_protocol = method.get("proposal_protocol")
             if (
                 proposal_protocol is not None
@@ -225,6 +260,13 @@ def _sandbox_summary(panel: Any) -> dict[str, Any] | None:
     if sb is None:
         return None
     return sb.model_dump(mode="json")
+
+
+def _image_analysis_summary(panel: Any) -> dict[str, Any] | None:
+    ia = getattr(panel, "image_analysis", None)
+    if ia is None:
+        return None
+    return ia.model_dump(mode="json")
 
 
 def compute_plugin_ui_approval_diff(
@@ -339,6 +381,10 @@ def compute_plugin_ui_approval_diff(
                 expansion_reasons.append(
                     f"面板 {p.id} 新增写提案方法：{', '.join(p.proposal_methods)}"
                 )
+            if p.image_analysis is not None:
+                expansion_reasons.append(
+                    f"面板 {p.id} 新增只读图片分析能力（方法：{p.image_analysis.method}，插件后端将接收当前图片）"
+                )
         for pid in sorted(set(inst_panels) - set(cand_panels)):
             p = inst_panels[pid]
             panels_removed.append({"id": p.id, "title": p.title})
@@ -360,11 +406,22 @@ def compute_plugin_ui_approval_diff(
             old_sb = _sandbox_summary(old_p)
             new_sb = _sandbox_summary(new_p)
             sandbox_changed = _canonical_json(old_sb) != _canonical_json(new_sb)
+            old_ia = _image_analysis_summary(old_p)
+            new_ia = _image_analysis_summary(new_p)
+            image_analysis_changed = _canonical_json(old_ia) != _canonical_json(new_ia)
             sandbox_changes: list[str] = []
             if renderer_changed:
                 expansion_reasons.append(
                     f"面板 {pid} 渲染方式变化：{old_p.renderer} -> {new_p.renderer}"
                 )
+            if image_analysis_changed:
+                sandbox_changes.append("image_analysis")
+                if old_ia is None and new_ia is not None:
+                    expansion_reasons.append(
+                        f"面板 {pid} 新增只读图片分析能力（插件后端将接收当前图片）"
+                    )
+                else:
+                    expansion_reasons.append(f"面板 {pid} 的只读图片分析声明发生变化")
             if sandbox_changed:
                 old_sb_map = old_sb or {}
                 new_sb_map = new_sb or {}
@@ -410,6 +467,7 @@ def compute_plugin_ui_approval_diff(
                     init_changed,
                     renderer_changed,
                     sandbox_changed,
+                    image_analysis_changed,
                 )
             ):
                 panels_changed.append(
@@ -436,6 +494,7 @@ def compute_plugin_ui_approval_diff(
                                 init_changed,
                                 renderer_changed,
                                 sandbox_changed,
+                                image_analysis_changed,
                             )
                         ),
                     }

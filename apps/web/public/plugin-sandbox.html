@@ -6,7 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'sha256-ybd5H0fRTMMZBBrf4A8Xmsm+Bh6ZrwkXXd13Swww/48=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-Ck6kF0xevLoM/7H/V1uFV74PtJXNdM+q/q60fwjMij0='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-vYQ15+wf05Ldo1lM8z2xP5j5U3um2u8HNBE1RYICJco=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-l6uCfsEp/2eN7XUPHDzOejJPmZzy6GuTXNHH37pIGWE='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>YOAO Plugin Sandbox</title>
     <style>
@@ -357,6 +357,7 @@
         let pingId = null;
         let pendingRender = null;
         let hostActions = [];
+        let heatmapDisplay = undefined;
         let composingInput = null;
         const inputValues = new WeakMap();
         let disposed = false;
@@ -377,6 +378,7 @@
           timer = null;
           pendingRender = null;
           hostActions = [];
+          heatmapDisplay = undefined;
           composingInput = null;
           if (worker) {
             try {
@@ -457,9 +459,15 @@
               }
             }
             hostActions = sanitizeHostActions(pendingRender.host_actions);
+            heatmapDisplay =
+              "heatmap_display" in pendingRender
+                ? sanitizeHeatmapDisplay(pendingRender.heatmap_display)
+                : undefined;
             pendingRender = null;
           }
-          postToHost("sandbox:rendered", { host_actions: hostActions });
+          const out = { host_actions: hostActions };
+          if (heatmapDisplay !== undefined) out.heatmap_display = heatmapDisplay;
+          postToHost("sandbox:rendered", out);
         }
 
         function renderNode(node, depth, counter, current) {
@@ -542,7 +550,7 @@
             if (typeof node.event_id !== "string" || !EVENT_ID_RE.test(node.event_id)) {
               throw new Error("invalid_input_event");
             }
-            const inputType = ["text", "search", "number"].includes(node.input_type)
+            const inputType = ["text", "search", "number", "range"].includes(node.input_type)
               ? node.input_type
               : "text";
             const prior = current?.lastElementChild;
@@ -556,7 +564,7 @@
               wrap.className = "sb-field";
               inp.className = "sb-input";
               inp.type = inputType;
-              inp.maxLength = 512;
+              if (inputType !== "range") inp.maxLength = 512;
               inp.dataset.eventId = node.event_id;
               const changed = () => {
                 if (composingInput === inp || inputValues.get(inp) === inp.value) return;
@@ -587,6 +595,15 @@
               if (!label.parentNode) wrap.prepend(label);
             } else {
               inp.previousElementSibling?.remove();
+            }
+            if (typeof node.min === "number" && Number.isFinite(node.min)) {
+              inp.min = String(node.min);
+            }
+            if (typeof node.max === "number" && Number.isFinite(node.max)) {
+              inp.max = String(node.max);
+            }
+            if (typeof node.step === "number" && Number.isFinite(node.step)) {
+              inp.step = String(node.step);
             }
             const value = typeof node.value === "string" ? node.value.slice(0, 512) : "";
             if (inp.value !== value) inp.value = value;
@@ -807,6 +824,35 @@
           throw new Error("unsupported_node_type");
         }
 
+        const HEATMAP_COLORMAPS = new Set([
+          "inferno",
+          "viridis",
+          "turbo",
+          "magma",
+          "jet",
+          "grayscale",
+        ]);
+        const IDENT_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+
+        function sanitizeHeatmapDisplay(raw) {
+          if (raw === null) return null;
+          if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+          if (typeof raw.result_ref !== "string" || !ACTION_REF_RE.test(raw.result_ref)) {
+            return undefined;
+          }
+          if (typeof raw.visible !== "boolean") return undefined;
+          const colormap = typeof raw.colormap === "string" ? raw.colormap : "inferno";
+          if (!HEATMAP_COLORMAPS.has(colormap)) return undefined;
+          const opacity = typeof raw.opacity === "number" ? raw.opacity : 0.55;
+          if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) return undefined;
+          return {
+            result_ref: raw.result_ref,
+            visible: raw.visible,
+            colormap,
+            opacity,
+          };
+        }
+
         function sanitizeHostActions(rawActions) {
           if (!Array.isArray(rawActions)) return [];
           const out = [];
@@ -816,14 +862,44 @@
             if (!a || typeof a !== "object") continue;
             if (typeof a.id !== "string" || !a.id || a.id.length > 64 || seen.has(a.id)) continue;
             if (typeof a.label !== "string" || !a.label.trim() || a.label.length > 64) continue;
+            const style = ["default", "primary", "ghost"].includes(a.style) ? a.style : "default";
+            const disabled = a.disabled === true;
+            if (a.kind === "analyze_image") {
+              if (typeof a.model_id !== "string" || !a.model_id.trim() || a.model_id.length > 128)
+                continue;
+              const target = {};
+              if (a.target && typeof a.target === "object" && !Array.isArray(a.target)) {
+                for (const [k, v] of Object.entries(a.target).slice(0, 8)) {
+                  if (IDENT_RE.test(k) && typeof v === "string" && v.trim() && v.length <= 128) {
+                    target[k] = v.trim();
+                  }
+                }
+              }
+              const params =
+                a.params && typeof a.params === "object" && !Array.isArray(a.params)
+                  ? a.params
+                  : {};
+              seen.add(a.id);
+              out.push({
+                id: a.id,
+                label: a.label.trim(),
+                kind: "analyze_image",
+                model_id: a.model_id.trim(),
+                target,
+                params,
+                style,
+                disabled,
+              });
+              continue;
+            }
             if (typeof a.action_ref !== "string" || !ACTION_REF_RE.test(a.action_ref)) continue;
             seen.add(a.id);
             out.push({
               id: a.id,
               label: a.label.trim(),
               action_ref: a.action_ref,
-              style: ["default", "primary", "ghost"].includes(a.style) ? a.style : "default",
-              disabled: a.disabled === true,
+              style,
+              disabled,
             });
           }
           return out;
@@ -885,7 +961,9 @@
             if (msg.type === "worker:ready") {
               if (
                 ready ||
-                (msg.payload?.bridge_version != null && msg.payload.bridge_version !== "1.0")
+                (msg.payload?.bridge_version != null &&
+                  msg.payload.bridge_version !== "1.0" &&
+                  msg.payload.bridge_version !== "1.1")
               ) {
                 cleanup("invalid_worker_handshake");
                 return;
@@ -900,7 +978,7 @@
                 } catch {}
                 workerBlobUrl = null;
               }
-              postToHost("sandbox:ready", { bridge_version: "1.0" });
+              postToHost("sandbox:ready", { bridge_version: "1.1" });
               return;
             }
             if (msg.type === "worker:error") {
@@ -999,7 +1077,7 @@
             return;
           }
           if (msg.type === "host:context") {
-            if (!ready || hasContext) return;
+            if (!ready) return;
             hasContext = true;
             dispatch("host:context", msg.payload);
             return;
@@ -1037,7 +1115,7 @@
           hostPort = ev.ports[0];
           hostPort.onmessage = onHostPortMessage;
           hostPort.start();
-          postToHost("sandbox:connected", { bridge_version: "1.0" });
+          postToHost("sandbox:connected", { bridge_version: "1.1" });
         });
       })();
     </script>

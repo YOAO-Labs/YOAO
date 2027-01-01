@@ -32,7 +32,11 @@ PLUGIN_UI_CONTEXTS: tuple[str, ...] = (
     "review:image",
     "review:video",
 )
-PLUGIN_UI_RPC_OUTPUT_KINDS: tuple[str, ...] = ("ui_view", "proposal_bundle")
+PLUGIN_UI_RPC_OUTPUT_KINDS: tuple[str, ...] = (
+    "ui_view",
+    "proposal_bundle",
+    "image_analysis_heatmap",
+)
 PLUGIN_UI_PROPOSAL_KINDS: tuple[str, ...] = (
     "propose_candidates",
     "patch_selected_attributes",
@@ -86,7 +90,7 @@ PluginUiContext = Literal[
     "review:image",
     "review:video",
 ]
-PluginUiRpcOutputKind = Literal["ui_view", "proposal_bundle"]
+PluginUiRpcOutputKind = Literal["ui_view", "proposal_bundle", "image_analysis_heatmap"]
 PluginUiProposalKind = Literal["propose_candidates", "patch_selected_attributes"]
 PluginUiTone = Literal["neutral", "info", "positive", "caution", "danger"]
 PluginUiAlertTone = Literal["info", "positive", "caution", "danger"]

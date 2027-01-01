@@ -908,6 +908,7 @@ watched_tags = ["*"]
 "POST /api/v1/admin/remote-nodes/{node_id}/unpair" = { status = "uncovered", reason = "not-implemented" }
 "GET /api/v1/projects/{project_id}/plugin-ui/panels" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/plugins/{installation_id}/rpc/{method}" = { status = "uncovered", reason = "not-implemented" }
+"POST /api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/plugins/{installation_id}/proposals/{method}" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/tasks/{task_id}/plugin-proposals/commit" = { status = "uncovered", reason = "not-implemented" }
 "POST /api/v1/projects/{project_id}/plugins/{installation_id}/summary" = { status = "uncovered", reason = "not-implemented" }

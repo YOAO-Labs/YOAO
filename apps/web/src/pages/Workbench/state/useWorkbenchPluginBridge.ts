@@ -7,24 +7,33 @@ import {
   useState,
   type SetStateAction,
 } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { ApiError } from "../../../api/client";
 import {
+  PLUGIN_UI_HEATMAP_COLORMAPS,
   detectClientSandboxTarget,
   hasPluginPanelAction,
   isPluginPanelSupportedByHost,
   pluginPanelKey,
   pluginUiApi,
   readPluginPanelContent,
+  resolveImageAnalysisTarget,
+  sameImageAnalysisTarget,
+  type Heatmap2DData,
+  type Heatmap2DStats,
+  type HeatmapColormap,
   type PluginPanelContent,
   type PluginUiActionTarget,
   type PluginUiActionV1,
   type PluginUiHostCapabilities,
+  type PluginUiImageAnalysisBinding,
   type PluginUiPanelDiscoveryItem,
   type PluginUiProposalCommitResponse,
   type PluginUiSupportedContext,
   type PluginUiViewV1,
   type ProposalBundleV1,
   type ProposalCandidateItemV1,
+  type SandboxHeatmapDisplayDirective,
 } from "../../../api/pluginUi";
 import { nativeMaskAcceptance } from "../../../hooks/useAcceptNativeMaskCandidate";
 import type { PendingMaskCandidate } from "./useInteractiveAI";
@@ -74,10 +83,47 @@ export interface PendingPluginProposal {
   selectionLocked?: boolean;
 }
 
+export interface HeatmapDisplayState {
+  visible: boolean;
+  colormap: HeatmapColormap;
+  opacity: number;
+}
+
+export interface ActivePluginHeatmap {
+  ownerId: string;
+  ownerPanelKey: string;
+  resultRef: string;
+  binding: PluginUiImageAnalysisBinding;
+  heatmap: Heatmap2DData;
+  stats: Heatmap2DStats;
+  summary: string | null;
+  display: HeatmapDisplayState;
+}
+
+export interface PluginImageAnalysisSessionState {
+  status: "idle" | "running" | "ready" | "error";
+  error: string | null;
+  activeResult: {
+    result_ref: string;
+    model_id: string;
+    target: Record<string, string>;
+    summary: string | null;
+    stats: Heatmap2DStats;
+  } | null;
+  display: HeatmapDisplayState | null;
+}
+
+export interface RunImageAnalysisInput {
+  model_id: string;
+  target: Record<string, string>;
+  params?: Record<string, unknown>;
+}
+
 export interface WorkbenchPluginBridgeParams {
   userId: string | undefined;
   projectId: string | undefined;
   taskId: string | undefined;
+  displayedImageSha256?: string | null;
   workspaceContext: WorkspaceContext;
   frameIndex?: number | null;
   videoSegmentId?: string | null;
@@ -106,6 +152,7 @@ export interface WorkbenchPluginBridgeState extends PluginPanelSession {
   hasAvailablePanels: boolean;
   selectedPanelKey: string | null;
   previewCandidates: readonly ProposalCandidateItemV1[];
+  activeHeatmaps: readonly ActivePluginHeatmap[];
   sharedContext: PluginSessionContext;
   selectPanel: (key: string) => void;
 }
@@ -115,6 +162,9 @@ interface PluginHostArbiter {
   claim: (id: string) => boolean;
   update: (id: string, next: SetStateAction<PendingPluginProposal | null>) => void;
   beginNavigation: (id: string, controller: AbortController) => boolean;
+  heatmaps: ReadonlyMap<string, ActivePluginHeatmap>;
+  setHeatmap: (id: string, next: ActivePluginHeatmap | null) => void;
+  updateHeatmapDisplay: (id: string, resultRef: string, display: HeatmapDisplayState) => boolean;
 }
 
 interface PluginSessionContext {
@@ -163,6 +213,10 @@ export interface PluginPanelSession {
   clearProposalCandidateSelection: () => void;
   confirmProposal: () => Promise<void>;
   discardProposal: () => void;
+  imageAnalysisState: PluginImageAnalysisSessionState | null;
+  runImageAnalysis: (input: RunImageAnalysisInput) => Promise<void>;
+  updateHeatmapDisplay: (directive: SandboxHeatmapDisplayDirective | null) => void;
+  clearHeatmap: () => void;
 }
 
 function isSupportedContext(ctx: WorkspaceContext): ctx is PluginUiSupportedContext {
@@ -172,6 +226,10 @@ function isSupportedContext(ctx: WorkspaceContext): ctx is PluginUiSupportedCont
     ctx === "review:image" ||
     ctx === "review:video"
   );
+}
+
+function matchesImageVersion(version: string, sha256: string): boolean {
+  return version.slice(0, 64) === sha256 && /^:r\d+$/.test(version.slice(64));
 }
 
 function isAbortError(err: unknown): boolean {
@@ -282,13 +340,60 @@ function usePluginHostArbiter(): PluginHostArbiter {
     });
   }, []);
 
+  const [heatmaps, setHeatmaps] = useState<ReadonlyMap<string, ActivePluginHeatmap>>(
+    () => new Map(),
+  );
+  const setHeatmap = useCallback((id: string, next: ActivePluginHeatmap | null) => {
+    setHeatmaps((prev) => {
+      if (next === null) {
+        if (!prev.has(id)) return prev;
+        const copy = new Map(prev);
+        copy.delete(id);
+        return copy;
+      }
+      const copy = new Map(prev);
+      copy.set(id, next);
+      return copy;
+    });
+  }, []);
+  const updateHeatmapDisplay = useCallback(
+    (id: string, resultRef: string, display: HeatmapDisplayState) => {
+      let updated = false;
+      setHeatmaps((prev) => {
+        const current = prev.get(id);
+        if (!current || current.resultRef !== resultRef) return prev;
+        updated = true;
+        if (
+          current.display.visible === display.visible &&
+          current.display.colormap === display.colormap &&
+          current.display.opacity === display.opacity
+        ) {
+          return prev;
+        }
+        const copy = new Map(prev);
+        copy.set(id, { ...current, display });
+        return copy;
+      });
+      return updated;
+    },
+    [],
+  );
+
   const beginNavigation = useCallback((id: string, controller: AbortController) => {
     if (owner.current !== null && owner.current !== id) return false;
     navigation.current?.abort();
     navigation.current = controller;
     return true;
   }, []);
-  return { slot, claim, update, beginNavigation };
+  return {
+    slot,
+    claim,
+    update,
+    beginNavigation,
+    heatmaps,
+    setHeatmap,
+    updateHeatmapDisplay,
+  };
 }
 
 export function useWorkbenchPluginBridge(
@@ -339,9 +444,14 @@ export function useWorkbenchPluginBridge(
         );
         const panels = response.panels.map((panel) => {
           const previousPanel = byKey.get(pluginPanelKey(panel));
-          return previousPanel?.installation_revision === panel.installation_revision
-            ? previousPanel
-            : panel;
+          if (
+            !previousPanel ||
+            previousPanel.installation_revision !== panel.installation_revision
+          ) {
+            return panel;
+          }
+          const prior = previousPanel.image_analysis;
+          return replaceEqualDeep(prior, panel.image_analysis) === prior ? previousPanel : panel;
         });
         return {
           scope: discoveryScope,
@@ -376,7 +486,15 @@ export function useWorkbenchPluginBridge(
   const tabOrder = pluginHost?.tabOrder;
   const availablePanels = useMemo(() => {
     if (!isSupportedContext(workspaceContext)) return NO_PANELS;
-    const panels = allPanels.filter((panel) => panel.contexts.includes(workspaceContext));
+    const panels: PluginUiPanelDiscoveryItem[] = [];
+    for (const panel of allPanels) {
+      if (!panel.contexts.includes(workspaceContext)) continue;
+      if (panel.image_analysis && workspaceContext.endsWith(":video")) {
+        if (panel.methods?.length) panels.push({ ...panel, image_analysis: null });
+      } else {
+        panels.push(panel);
+      }
+    }
     if (!tabOrder?.length) return panels;
     const order = new Map(tabOrder.map((key, index) => [key, index]));
     return panels.sort(
@@ -437,6 +555,23 @@ export function useWorkbenchPluginBridge(
       (item) => item.geometry.type !== "native_mask_ref" && selected.has(item.id),
     );
   }, [pendingProposal]);
+  const activeHeatmaps = useMemo(() => {
+    const sha256 = params.displayedImageSha256;
+    if (!sha256 || !params.workspaceContext.endsWith(":image")) return [];
+    return Array.from(arbiter.heatmaps.values()).filter(
+      ({ binding, display }) =>
+        display.visible &&
+        binding.project_id === params.projectId &&
+        binding.task_id === params.taskId &&
+        matchesImageVersion(binding.image_version, sha256),
+    );
+  }, [
+    arbiter.heatmaps,
+    params.displayedImageSha256,
+    params.projectId,
+    params.taskId,
+    params.workspaceContext,
+  ]);
   return {
     ...session,
     panelsLoaded,
@@ -447,6 +582,7 @@ export function useWorkbenchPluginBridge(
     sharedContext,
     pendingProposal,
     previewCandidates,
+    activeHeatmaps,
   };
 }
 
@@ -461,6 +597,7 @@ export function usePluginPanelSession(
     userId,
     projectId,
     taskId,
+    displayedImageSha256,
     workspaceContext,
     frameIndex,
     videoSegmentId,
@@ -497,17 +634,31 @@ export function usePluginPanelSession(
   const [proposalError, setProposalError] = useState<string | null>(null);
   const [proposalNotice, setProposalNotice] = useState<string | null>(null);
   const owner = useId();
-  const { slot, claim, update, beginNavigation } = arbiter;
+  const {
+    slot,
+    claim,
+    update,
+    beginNavigation,
+    heatmaps,
+    setHeatmap,
+    updateHeatmapDisplay: updateArbiterHeatmapDisplay,
+  } = arbiter;
   const proposalBlocked = slot !== null && slot.owner !== owner;
   const pendingProposal = slot?.owner === owner ? slot.proposal : null;
   const setPendingProposal = useCallback(
     (next: SetStateAction<PendingPluginProposal | null>) => update(owner, next),
     [owner, update],
   );
+  const ownedHeatmap = heatmaps.get(owner) ?? null;
+  const [analysisStatus, setAnalysisStatus] = useState<"idle" | "running" | "ready" | "error">(
+    "idle",
+  );
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const rpcAbortRef = useRef<AbortController | null>(null);
   const actionAbortRef = useRef<AbortController | null>(null);
   const proposalAbortRef = useRef<AbortController | null>(null);
+  const analysisAbortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalReqGenRef = useRef(0);
   const lastImmediateSessionRef = useRef<string | null>(null);
@@ -639,6 +790,44 @@ export function usePluginPanelSession(
     [setPendingProposal],
   );
 
+  const clearHeatmap = useCallback(() => {
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
+    setHeatmap(owner, null);
+    setAnalysisStatus("idle");
+    setAnalysisError(null);
+  }, [owner, setHeatmap]);
+
+  const analysisScope = useMemo(() => {
+    if (
+      !content ||
+      !activePanel?.image_analysis ||
+      context.discoveryError ||
+      !workspaceContext.endsWith(":image") ||
+      !displayedImageSha256 ||
+      !/^[0-9a-f]{64}$/.test(displayedImageSha256)
+    ) {
+      return null;
+    }
+    return { content, spec: activePanel.image_analysis, sha256: displayedImageSha256, sessionKey };
+  }, [
+    activePanel?.image_analysis,
+    content,
+    context.discoveryError,
+    displayedImageSha256,
+    sessionKey,
+    workspaceContext,
+  ]);
+  const currentAnalysisScope = useRef<typeof analysisScope>(null);
+  useLayoutEffect(() => {
+    if (!analysisScope) return;
+    currentAnalysisScope.current = analysisScope;
+    return () => {
+      currentAnalysisScope.current = null;
+      clearHeatmap();
+    };
+  }, [analysisScope, clearHeatmap]);
+
   useLayoutEffect(
     () => () => {
       proposalReqGenRef.current += 1;
@@ -708,12 +897,13 @@ export function usePluginPanelSession(
       setSandboxScriptError(null);
       if (retire) {
         invalidateProposalState(null);
+        clearHeatmap();
         scriptReady.current = false;
         setScript(null);
         setSessionEpoch((prev) => prev + 1);
       }
     },
-    [cancelRequests, invalidateProposalState],
+    [cancelRequests, clearHeatmap, invalidateProposalState],
   );
 
   const failRequest = useCallback(
@@ -1375,6 +1565,157 @@ export function usePluginPanelSession(
     ],
   );
 
+  const runImageAnalysis = useCallback(
+    async (req: RunImageAnalysisInput) => {
+      if (!analysisScope || !activePanel || !projectId || !taskId) return;
+      const { spec, sha256, sessionKey } = analysisScope;
+      const current = () =>
+        currentAnalysisScope.current === analysisScope &&
+        contentRef.current === analysisScope.content &&
+        useAuthStore.getState().sessionId === authSession;
+      if (!current()) return;
+
+      clearHeatmap();
+      const model = spec.models.find((item) => item.model_id === req.model_id);
+      const target = model && resolveImageAnalysisTarget(model, req.target);
+      if (!model || !target) {
+        setAnalysisStatus("error");
+        setAnalysisError("分析模型或目标不可用，请重新选择。");
+        return;
+      }
+      const previousDisplay =
+        ownedHeatmap?.binding.model_id === model.model_id &&
+        sameImageAnalysisTarget(ownedHeatmap.binding.target, target)
+          ? ownedHeatmap.display
+          : null;
+      const controller = new AbortController();
+      analysisAbortRef.current = controller;
+      setAnalysisStatus("running");
+      try {
+        const res = await pluginUiApi.analyzeImage(
+          projectId,
+          activePanel.installation_id,
+          spec.method,
+          {
+            task_id: taskId,
+            panel_id: activePanel.panel_id,
+            installation_revision: activePanel.installation_revision,
+            session_id: sessionKey,
+            expected_image_version: sha256,
+            model_id: model.model_id,
+            target,
+            params: req.params ?? {},
+          },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || !current()) return;
+        const { binding } = res;
+        if (
+          res.context !== workspaceContext ||
+          binding.session_id !== sessionKey ||
+          binding.project_id !== projectId ||
+          binding.task_id !== taskId ||
+          !matchesImageVersion(binding.image_version, sha256) ||
+          binding.installation_id !== activePanel.installation_id ||
+          binding.installation_revision !== activePanel.installation_revision ||
+          binding.panel_id !== activePanel.panel_id ||
+          binding.method !== spec.method ||
+          binding.model_id !== model.model_id ||
+          !sameImageAnalysisTarget(binding.target, target)
+        ) {
+          throw new Error("图片分析结果与当前会话或任务不匹配，已丢弃。");
+        }
+        setHeatmap(owner, {
+          ownerId: owner,
+          ownerPanelKey: pluginPanelKey(activePanel),
+          resultRef: res.result_ref,
+          binding,
+          heatmap: res.heatmap,
+          stats: res.stats,
+          summary: res.summary ?? null,
+          display: previousDisplay ?? {
+            visible: true,
+            colormap: model.default_colormap ?? "inferno",
+            opacity: model.default_opacity ?? 0.55,
+          },
+        });
+        setAnalysisStatus("ready");
+      } catch (err) {
+        if (controller.signal.aborted || !current()) return;
+        const formatted = formatBridgeError(err);
+        if (formatted.isRevoked || formatted.isRevisionConflict) {
+          failRequest(formatted);
+          return;
+        }
+        setAnalysisStatus("error");
+        setAnalysisError(formatted.message);
+      } finally {
+        if (analysisAbortRef.current === controller) analysisAbortRef.current = null;
+      }
+    },
+    [
+      activePanel,
+      analysisScope,
+      authSession,
+      clearHeatmap,
+      failRequest,
+      ownedHeatmap,
+      owner,
+      projectId,
+      setHeatmap,
+      taskId,
+      workspaceContext,
+    ],
+  );
+
+  const updateHeatmapDisplay = useCallback(
+    (directive: SandboxHeatmapDisplayDirective | null) => {
+      if (!analysisScope || currentAnalysisScope.current !== analysisScope) return;
+      if (directive === null) {
+        clearHeatmap();
+        return;
+      }
+      if (!ownedHeatmap || ownedHeatmap.resultRef !== directive.result_ref) return;
+      const modelSpec = analysisScope.spec.models.find(
+        (m) => m.model_id === ownedHeatmap.binding.model_id,
+      );
+      const supportedColormaps = modelSpec?.supported_colormaps ?? PLUGIN_UI_HEATMAP_COLORMAPS;
+      if (!modelSpec || !supportedColormaps.includes(directive.colormap)) {
+        return;
+      }
+      if (!Number.isFinite(directive.opacity) || directive.opacity < 0 || directive.opacity > 1) {
+        return;
+      }
+      updateArbiterHeatmapDisplay(owner, directive.result_ref, {
+        visible: Boolean(directive.visible),
+        colormap: directive.colormap,
+        opacity: directive.opacity,
+      });
+    },
+    [analysisScope, clearHeatmap, ownedHeatmap, owner, updateArbiterHeatmapDisplay],
+  );
+
+  const imageAnalysisState: PluginImageAnalysisSessionState | null = useMemo(() => {
+    if (!analysisScope) return null;
+    if (currentAnalysisScope.current !== analysisScope) {
+      return { status: "idle", error: null, activeResult: null, display: null };
+    }
+    return {
+      status: analysisStatus,
+      error: analysisError,
+      activeResult: ownedHeatmap
+        ? {
+            result_ref: ownedHeatmap.resultRef,
+            model_id: ownedHeatmap.binding.model_id,
+            target: ownedHeatmap.binding.target,
+            summary: ownedHeatmap.summary,
+            stats: ownedHeatmap.stats,
+          }
+        : null,
+      display: ownedHeatmap?.display ?? null,
+    };
+  }, [analysisScope, analysisError, analysisStatus, ownedHeatmap]);
+
   return {
     panelsLoading: context.panelsLoading,
     discoveryError: !activePanel || revisionStale ? context.discoveryError : null,
@@ -1410,5 +1751,9 @@ export function usePluginPanelSession(
     clearProposalCandidateSelection,
     confirmProposal,
     discardProposal,
+    imageAnalysisState,
+    runImageAnalysis,
+    updateHeatmapDisplay,
+    clearHeatmap,
   };
 }

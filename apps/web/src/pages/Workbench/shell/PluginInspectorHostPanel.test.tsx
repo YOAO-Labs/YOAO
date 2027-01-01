@@ -89,6 +89,8 @@ function makeBridge(
     pendingProposal: null,
     proposalBlocked: false,
     previewCandidates: [],
+    activeHeatmaps: [],
+    imageAnalysisState: null,
     sharedContext: {
       params: {
         userId: "u1",
@@ -106,7 +108,15 @@ function makeBridge(
       panelsLoading: false,
       discoveryError: null,
       refreshDiscovery: vi.fn(),
-      arbiter: { slot: null, claim: vi.fn(), update: vi.fn(), beginNavigation: vi.fn() },
+      arbiter: {
+        slot: null,
+        claim: vi.fn(),
+        update: vi.fn(),
+        beginNavigation: vi.fn(),
+        heatmaps: new Map(),
+        setHeatmap: vi.fn(),
+        updateHeatmapDisplay: vi.fn(),
+      },
     },
     selectPanel: vi.fn(),
     refreshDiscovery: vi.fn().mockResolvedValue(undefined),
@@ -118,6 +128,9 @@ function makeBridge(
     selectAllProposalCandidates: vi.fn(),
     clearProposalCandidateSelection: vi.fn(),
     confirmProposal: vi.fn().mockResolvedValue(undefined),
+    runImageAnalysis: vi.fn().mockResolvedValue(undefined),
+    updateHeatmapDisplay: vi.fn(),
+    clearHeatmap: vi.fn(),
     discardProposal: vi.fn(),
     ...overrides,
   };

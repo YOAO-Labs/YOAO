@@ -7,11 +7,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from yoao.contracts.plugin.ui import (
+    Heatmap2DDataV1,
+    Heatmap2DStatsV1,
     PLUGIN_UI_IDENTIFIER_PATTERN,
     PLUGIN_UI_PROPOSAL_MAX_CANDIDATES,
-    PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
     PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+    PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
     PluginUiContext,
+    PluginUiImageAnalysisProtocol,
+    PluginUiImageAnalysisSpecV1,
     PluginUiProposalProtocol,
     PluginUiRenderer,
     PluginUiRpcOutputKind,
@@ -24,6 +28,7 @@ from yoao.contracts.plugin.ui import (
     SandboxMediaType,
     SandboxSummaryFieldName,
     SandboxTargetPlatform,
+    validate_analysis_model_id,
     validate_plugin_ui_identifier,
 )
 from app.schemas.ai_mask import AiMaskAcceptRequest
@@ -35,8 +40,9 @@ class PluginUiMethodSummaryOut(BaseModel):
     description: str | None = None
     read_only: bool
     output_kind: PluginUiRpcOutputKind
-    view_protocol: PluginUiViewProtocol
+    view_protocol: PluginUiViewProtocol | None = None
     proposal_protocol: PluginUiProposalProtocol | None = None
+    analysis_protocol: PluginUiImageAnalysisProtocol | None = None
     timeout_ms: int
     input_schema: dict[str, Any] = Field(default_factory=dict)
 
@@ -64,7 +70,7 @@ class PluginUiHostCapabilitiesOut(BaseModel):
     sandbox_desktop_enabled: bool = False
     bridge_version: str = PLUGIN_UI_SANDBOX_BRIDGE_VERSION
     capabilities: list[str] = Field(
-        default_factory=lambda: list(PLUGIN_UI_SANDBOX_BASE_CAPABILITIES)
+        default_factory=lambda: list(PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES)
     )
 
 
@@ -88,6 +94,7 @@ class PluginUiPanelDiscoveryOut(BaseModel):
     initial_method: str | None = None
     rpc_methods: list[PluginUiMethodSummaryOut] = Field(default_factory=list)
     sandbox: PluginUiSandboxMetaOut | None = None
+    image_analysis: PluginUiImageAnalysisSpecV1 | None = None
 
 
 class PluginUiPanelsResponse(BaseModel):
@@ -189,6 +196,56 @@ class PluginUiRpcInvokeResponse(BaseModel):
     method: str
     context: PluginUiContext
     view: PluginUiViewV1
+    timing_ms: PluginUiRpcTimingOut
+
+
+class PluginUiImageAnalysisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: UUID
+    panel_id: StrictStr = Field(
+        min_length=1, max_length=64, pattern=PLUGIN_UI_IDENTIFIER_PATTERN
+    )
+    installation_revision: StrictInt = Field(ge=1)
+    session_id: StrictStr = Field(min_length=1, max_length=128)
+    model_id: StrictStr = Field(min_length=1, max_length=128)
+    target: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
+    expected_image_version: StrictStr | None = Field(
+        default=None, min_length=1, max_length=128
+    )
+
+    @field_validator("panel_id")
+    @classmethod
+    def _validate_panel_id(cls, value: str) -> str:
+        return validate_plugin_ui_identifier(value, label="panel_id")
+
+    @field_validator("model_id")
+    @classmethod
+    def _validate_model_id(cls, value: str) -> str:
+        return validate_analysis_model_id(value, label="model_id")
+
+
+class PluginUiImageAnalysisBindingOut(BaseModel):
+    session_id: str
+    project_id: UUID
+    task_id: UUID
+    image_version: str
+    installation_id: UUID
+    installation_revision: int
+    panel_id: str
+    method: str
+    model_id: str
+    target: dict[str, str] = Field(default_factory=dict)
+
+
+class PluginUiImageAnalysisResponse(BaseModel):
+    result_ref: str
+    context: PluginUiContext
+    binding: PluginUiImageAnalysisBindingOut
+    heatmap: Heatmap2DDataV1
+    stats: Heatmap2DStatsV1
+    summary: str | None = None
     timing_ms: PluginUiRpcTimingOut
 
 
@@ -350,6 +407,9 @@ __all__ = [
     "PluginUiApprovalDiffPanelChangeOut",
     "PluginUiApprovalDiffPanelOut",
     "PluginUiHostCapabilitiesOut",
+    "PluginUiImageAnalysisBindingOut",
+    "PluginUiImageAnalysisRequest",
+    "PluginUiImageAnalysisResponse",
     "PluginUiMethodSummaryOut",
     "PluginUiPanelDiscoveryOut",
     "PluginUiPanelsResponse",

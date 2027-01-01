@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { parseCssImageFilter } from "../../shell/workbenchDisplayControls.helpers";
 
 export interface ClaheParams {
@@ -172,6 +172,11 @@ export function resolveMediaEnhanceFullParams(
     clahe: advanced.clahe,
     rawCssFilter: rawCssFilter.trim(),
   };
+}
+
+export function useMediaEnhanceParams(cssFilter: string): MediaEnhanceFullParams {
+  const advanced = useMediaEnhanceAdvanced();
+  return useMemo(() => resolveMediaEnhanceFullParams(cssFilter, advanced), [cssFilter, advanced]);
 }
 
 export function needsPixelEnhancementPass(params: MediaEnhanceFullParams): boolean {

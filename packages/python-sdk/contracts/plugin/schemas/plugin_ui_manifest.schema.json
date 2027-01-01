@@ -1,5 +1,191 @@
 {
   "$defs": {
+    "PluginUiImageAnalysisModelSpecV1": {
+      "additionalProperties": false,
+      "description": "Analysis model declaration exposed to the host and sandbox without media access.",
+      "properties": {
+        "model_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Model Id",
+          "type": "string"
+        },
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "output_types": {
+          "items": {
+            "const": "heatmap_2d",
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Output Types",
+          "type": "array"
+        },
+        "target_groups": {
+          "items": {
+            "$ref": "#/$defs/PluginUiImageAnalysisOptionGroupV1"
+          },
+          "maxItems": 8,
+          "title": "Target Groups",
+          "type": "array"
+        },
+        "supported_colormaps": {
+          "items": {
+            "enum": ["inferno", "viridis", "turbo", "magma", "jet", "grayscale"],
+            "type": "string"
+          },
+          "maxItems": 6,
+          "minItems": 1,
+          "title": "Supported Colormaps",
+          "type": "array"
+        },
+        "default_colormap": {
+          "default": "inferno",
+          "enum": ["inferno", "viridis", "turbo", "magma", "jet", "grayscale"],
+          "title": "Default Colormap",
+          "type": "string"
+        },
+        "default_opacity": {
+          "default": 0.55,
+          "title": "Default Opacity",
+          "type": "number"
+        }
+      },
+      "required": ["model_id"],
+      "title": "PluginUiImageAnalysisModelSpecV1",
+      "type": "object"
+    },
+    "PluginUiImageAnalysisOptionGroupV1": {
+      "additionalProperties": false,
+      "description": "One group of selectable targets declared by a read-only image analysis model.",
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/PluginUiImageAnalysisTargetOptionV1"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "title": "Options",
+          "type": "array"
+        }
+      },
+      "required": ["key", "label", "options"],
+      "title": "PluginUiImageAnalysisOptionGroupV1",
+      "type": "object"
+    },
+    "PluginUiImageAnalysisSpecV1": {
+      "additionalProperties": false,
+      "description": "Panel-level declaration for controlled read-only image analysis and 2D heatmaps.",
+      "properties": {
+        "protocol": {
+          "const": "yoao-image-analysis/v1",
+          "default": "yoao-image-analysis/v1",
+          "title": "Protocol",
+          "type": "string"
+        },
+        "method": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Method",
+          "type": "string"
+        },
+        "output_types": {
+          "items": {
+            "const": "heatmap_2d",
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Output Types",
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/PluginUiImageAnalysisModelSpecV1"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Models",
+          "type": "array"
+        }
+      },
+      "required": ["method", "models"],
+      "title": "PluginUiImageAnalysisSpecV1",
+      "type": "object"
+    },
+    "PluginUiImageAnalysisTargetOptionV1": {
+      "additionalProperties": false,
+      "description": "One selectable analysis target value (e.g. class or feature layer).",
+      "properties": {
+        "value": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": ["value", "label"],
+      "title": "PluginUiImageAnalysisTargetOptionV1",
+      "type": "object"
+    },
     "PluginUiPanelV1": {
       "additionalProperties": false,
       "description": "Frozen declaration of one workbench inspector panel (declarative or sandboxed webview).",
@@ -102,6 +288,17 @@
             }
           ],
           "default": null
+        },
+        "image_analysis": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginUiImageAnalysisSpecV1"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": ["id", "title", "contexts"],
@@ -137,15 +334,22 @@
         },
         "output_kind": {
           "default": "ui_view",
-          "enum": ["ui_view", "proposal_bundle"],
+          "enum": ["ui_view", "proposal_bundle", "image_analysis_heatmap"],
           "title": "Output Kind",
           "type": "string"
         },
         "view_protocol": {
-          "const": "yoao-ui-view/v1",
+          "anyOf": [
+            {
+              "const": "yoao-ui-view/v1",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": "yoao-ui-view/v1",
-          "title": "View Protocol",
-          "type": "string"
+          "title": "View Protocol"
         },
         "proposal_protocol": {
           "anyOf": [
@@ -160,10 +364,23 @@
           "default": null,
           "title": "Proposal Protocol"
         },
+        "analysis_protocol": {
+          "anyOf": [
+            {
+              "const": "yoao-image-analysis/v1",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Analysis Protocol"
+        },
         "timeout_ms": {
           "default": 5000,
           "exclusiveMinimum": 0,
-          "maximum": 15000,
+          "maximum": 30000,
           "title": "Timeout Ms",
           "type": "integer"
         },
@@ -217,7 +434,7 @@
           "type": "array"
         },
         "bridge_version": {
-          "default": "1.0",
+          "default": "1.1",
           "maxLength": 16,
           "minLength": 3,
           "title": "Bridge Version",
@@ -250,10 +467,10 @@
         },
         "allowed_actions": {
           "items": {
-            "enum": ["focus_annotation", "seek_frame", "invoke_rpc"],
+            "enum": ["focus_annotation", "seek_frame", "invoke_rpc", "analyze_image"],
             "type": "string"
           },
-          "maxItems": 3,
+          "maxItems": 4,
           "title": "Allowed Actions",
           "type": "array"
         }

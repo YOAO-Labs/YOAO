@@ -74,6 +74,7 @@ export function useOriginalImage(
     identity: string;
     epoch: number;
     url: string;
+    sha256?: string;
     image?: HTMLImageElement;
     version: number;
     error: string | null;
@@ -116,6 +117,7 @@ export function useOriginalImage(
             identity,
             epoch,
             url: prepared.url,
+            sha256: prepared.identity.sha256,
             image: prepared.image,
             version: versionForUrl(prepared.url),
             error: null,
@@ -164,6 +166,7 @@ export function useOriginalImage(
   if (syncCached) {
     return {
       url: syncCached.url,
+      sha256: syncCached.identity.sha256,
       image: syncCached.image,
       version: versionForUrl(syncCached.url),
       error: null,
@@ -182,6 +185,7 @@ export function useOriginalImage(
       : null;
   return {
     url: owned?.url || null,
+    sha256: owned?.sha256 ?? null,
     image: owned?.image,
     version: owned?.version ?? 0,
     error: owned?.error ?? null,

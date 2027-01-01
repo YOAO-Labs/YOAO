@@ -27,6 +27,8 @@ async def authorize_image_operation(db, task, *, actor_id, project_id, operation
     if operation == "predict_test":
         if not access.is_manager:
             raise ContentError("prediction_authority_revoked", 403)
+    elif operation == "plugin_image_analysis":
+        pass
     else:
         secondary = operation == "secondary_inference"
         if not secondary and project.ai_interactive_enabled is False:

@@ -75,7 +75,8 @@ export type PluginUiSupportedContext =
   | "review:video";
 
 export const PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1";
-export const PLUGIN_UI_SANDBOX_BRIDGE_VERSION = "1.0";
+export const PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL = "yoao-image-analysis/v1";
+export const PLUGIN_UI_SANDBOX_BRIDGE_VERSION = "1.1";
 export const PLUGIN_UI_SANDBOX_BASE_CAPABILITIES = [
   "summary.read",
   "rpc.read_only",
@@ -83,12 +84,183 @@ export const PLUGIN_UI_SANDBOX_BASE_CAPABILITIES = [
   "action.seek_frame",
   "action.invoke_rpc",
 ] as const;
+export const PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES = [
+  "image.analyze_read_only",
+  "overlay.heatmap_2d",
+] as const;
+export const PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES = [
+  ...PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+  ...PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
+] as const;
+export const PLUGIN_UI_HEATMAP_COLORMAPS = [
+  "inferno",
+  "viridis",
+  "turbo",
+  "magma",
+  "jet",
+  "grayscale",
+] as const;
 export const PLUGIN_UI_MAX_DEPTH = 4;
 export const PLUGIN_UI_MAX_NODES = 200;
 
 export type SandboxTargetPlatform = "web" | "desktop";
 export type SandboxDataSource = "task_summary" | "backend_rpc";
-export type SandboxAllowedAction = "focus_annotation" | "seek_frame" | "invoke_rpc";
+export type SandboxAllowedAction =
+  | "focus_annotation"
+  | "seek_frame"
+  | "invoke_rpc"
+  | "analyze_image";
+export type HeatmapColormap = (typeof PLUGIN_UI_HEATMAP_COLORMAPS)[number];
+export type HeatmapEncoding = "float_list" | "float32_le_b64";
+
+export interface HeatmapCropBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface HeatmapPadding {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface HeatmapCoordinateTransform {
+  source_width: number;
+  source_height: number;
+  input_width: number;
+  input_height: number;
+  scale_x: number;
+  scale_y: number;
+  crop?: HeatmapCropBox | null;
+  pad?: HeatmapPadding | null;
+}
+
+export interface Heatmap2DStats {
+  min: number;
+  max: number;
+  mean: number;
+  nonzero_fraction: number;
+}
+
+export interface Heatmap2DData {
+  width: number;
+  height: number;
+  encoding: HeatmapEncoding;
+  values?: number[] | null;
+  values_b64?: string | null;
+  value_range: [number, number];
+  transform: HeatmapCoordinateTransform;
+}
+
+export interface PluginUiImageAnalysisTargetOption {
+  value: string;
+  label: string;
+  description?: string | null;
+}
+
+export interface PluginUiImageAnalysisOptionGroup {
+  key: string;
+  label: string;
+  required?: boolean;
+  default?: string | null;
+  options: PluginUiImageAnalysisTargetOption[];
+}
+
+export interface PluginUiImageAnalysisModelSpec {
+  model_id: string;
+  display_name?: string | null;
+  output_types?: Array<"heatmap_2d">;
+  target_groups?: PluginUiImageAnalysisOptionGroup[];
+  supported_colormaps?: HeatmapColormap[];
+  default_colormap?: HeatmapColormap;
+  default_opacity?: number;
+}
+
+export interface PluginUiImageAnalysisSpec {
+  protocol?: "yoao-image-analysis/v1";
+  method: string;
+  output_types?: Array<"heatmap_2d">;
+  models: PluginUiImageAnalysisModelSpec[];
+}
+
+export interface PluginUiImageAnalysisRequest {
+  task_id: string;
+  panel_id: string;
+  installation_revision: number;
+  session_id: string;
+  model_id: string;
+  target: Record<string, string>;
+  params: Record<string, unknown>;
+  expected_image_version: string;
+}
+
+export function resolveImageAnalysisTarget(
+  model: PluginUiImageAnalysisModelSpec,
+  selection: Record<string, string>,
+): Record<string, string> | null {
+  const groups = model.target_groups ?? [];
+  const target: Record<string, string> = {};
+  for (const [key, value] of Object.entries(selection)) {
+    const group = groups.find((item) => item.key === key);
+    if (!group?.options.some((option) => option.value === value)) return null;
+    target[key] = value;
+  }
+  for (const group of groups) {
+    if (Object.prototype.hasOwnProperty.call(target, group.key)) continue;
+    if (group.default != null) target[group.key] = group.default;
+    else if (group.required !== false) return null;
+  }
+  return target;
+}
+
+export function sameImageAnalysisTarget(
+  actual: Record<string, string>,
+  expected: Record<string, string>,
+): boolean {
+  return (
+    isRecord(actual) &&
+    Object.keys(actual).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([key, value]) => actual[key] === value)
+  );
+}
+
+export interface PluginUiImageAnalysisBinding {
+  session_id: string;
+  project_id: string;
+  task_id: string;
+  image_version: string;
+  installation_id: string;
+  installation_revision: number;
+  panel_id: string;
+  method: string;
+  model_id: string;
+  target: Record<string, string>;
+}
+
+export interface PluginUiImageAnalysisResponse {
+  result_ref: string;
+  context: PluginUiSupportedContext;
+  binding: PluginUiImageAnalysisBinding;
+  heatmap: Heatmap2DData;
+  stats: Heatmap2DStats;
+  summary?: string | null;
+  timing_ms: {
+    total_ms: number;
+    api_auth_ms: number;
+    inference_ms: number;
+    plugin_ms?: number | null;
+  };
+}
+
+export interface SandboxHeatmapDisplayDirective {
+  result_ref: string;
+  visible: boolean;
+  colormap: HeatmapColormap;
+  opacity: number;
+}
 
 export interface PluginUiSandboxSummaryFields {
   fields?: string[];
@@ -117,7 +289,13 @@ export interface PluginUiHostCapabilities {
 
 export interface PluginUiPanelDiscoveryItem extends Omit<
   PluginUiPanelDiscoveryOut,
-  "renderer" | "view_protocol" | "initial_method" | "methods" | "rpc_methods" | "sandbox"
+  | "renderer"
+  | "view_protocol"
+  | "initial_method"
+  | "methods"
+  | "rpc_methods"
+  | "sandbox"
+  | "image_analysis"
 > {
   extension_point?: "inference" | "workbench";
   renderer: "declarative" | "webview" | string;
@@ -126,6 +304,7 @@ export interface PluginUiPanelDiscoveryItem extends Omit<
   initial_method?: string | null;
   rpc_methods?: PluginUiMethodSummaryOut[];
   sandbox?: PluginUiSandboxMeta | null;
+  image_analysis?: PluginUiImageAnalysisSpec | null;
 }
 
 export interface PluginUiPanelsDiscoveryPayload {
@@ -185,13 +364,27 @@ export interface PluginUiTaskSummaryResponse {
   action_targets: PluginUiActionTarget[];
 }
 
-export interface SandboxHostActionButton {
+export interface SandboxActionRefHostButton {
   id: string;
   label: string;
   action_ref: string;
+  kind?: undefined;
   style?: "default" | "primary" | "ghost";
   disabled?: boolean;
 }
+
+export interface SandboxAnalyzeImageHostButton {
+  id: string;
+  label: string;
+  kind: "analyze_image";
+  model_id: string;
+  target: Record<string, string>;
+  params: Record<string, unknown>;
+  style?: "default" | "primary" | "ghost";
+  disabled?: boolean;
+}
+
+export type SandboxHostActionButton = SandboxActionRefHostButton | SandboxAnalyzeImageHostButton;
 
 export function detectClientSandboxTarget(): SandboxTargetPlatform {
   if (typeof globalThis !== "undefined" && "__YOAO_DESKTOP__" in globalThis) {
@@ -397,10 +590,17 @@ export function isPluginPanelSupportedByHost(
     if (!sb.targets.includes(clientTarget)) return false;
     const hostVer = hostCapabilities?.bridge_version ?? PLUGIN_UI_SANDBOX_BRIDGE_VERSION;
     if (!isBridgeVersionCompatible(sb.bridge_version, hostVer)) return false;
-    const hostCaps = new Set(hostCapabilities?.capabilities ?? PLUGIN_UI_SANDBOX_BASE_CAPABILITIES);
+    const hostCaps = new Set(
+      hostCapabilities?.capabilities ?? PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
+    );
     if ((sb.required_capabilities ?? []).some((cap) => !hostCaps.has(cap))) return false;
     if (sb.data_source === "backend_rpc") {
-      return panel.view_protocol === PLUGIN_UI_VIEW_PROTOCOL && (panel.methods?.length ?? 0) > 0;
+      const hasRpc =
+        panel.view_protocol === PLUGIN_UI_VIEW_PROTOCOL && (panel.methods?.length ?? 0) > 0;
+      const hasImageAnalysis =
+        (panel.image_analysis?.protocol ?? PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL) ===
+          PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL && (panel.image_analysis?.models?.length ?? 0) > 0;
+      return hasRpc || hasImageAnalysis;
     }
     return sb.data_source === "task_summary";
   }
@@ -554,6 +754,29 @@ export async function readPluginPanelContent(
       input,
     };
   }
+  if (
+    panel.renderer === "webview" &&
+    sandbox?.data_source === "backend_rpc" &&
+    !method &&
+    panel.image_analysis
+  ) {
+    const imageContext = panel.contexts.find((ctx) => ctx.endsWith(":image")) ?? panel.contexts[0];
+    return {
+      context: imageContext,
+      view: null,
+      payload: {
+        data_source: "image_analysis",
+        image_analysis: {
+          protocol: panel.image_analysis.protocol ?? PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
+          output_types: panel.image_analysis.output_types ?? ["heatmap_2d"],
+          models: panel.image_analysis.models,
+        },
+      },
+      targets: [],
+      method: null,
+      input,
+    };
+  }
   if (!method || !panel.methods?.includes(method)) {
     throw new Error("当前面板未声明此只读方法。");
   }
@@ -670,6 +893,18 @@ export const pluginUiApi = {
   ) =>
     apiClient.silentPost<PluginUiRpcInvokeResponse>(
       `/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(installationId)}/rpc/${encodeURIComponent(method)}`,
+      payload,
+      opts?.signal ? { signal: opts.signal } : undefined,
+    ),
+  analyzeImage: (
+    projectId: string,
+    installationId: string,
+    method: string,
+    payload: PluginUiImageAnalysisRequest,
+    opts?: { signal?: AbortSignal },
+  ) =>
+    apiClient.silentPost<PluginUiImageAnalysisResponse>(
+      `/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(installationId)}/image-analysis/${encodeURIComponent(method)}`,
       payload,
       opts?.signal ? { signal: opts.signal } : undefined,
     ),

@@ -260,6 +260,9 @@ export function PluginPanelContent({ session }: { session: PluginPanelSession })
     clearProposalCandidateSelection,
     confirmProposal,
     discardProposal,
+    imageAnalysisState,
+    runImageAnalysis,
+    updateHeatmapDisplay,
   } = session;
   const checkedIds =
     !proposalBlocked && pendingProposal?.bundle.kind === "propose_candidates"
@@ -613,7 +616,10 @@ export function PluginPanelContent({ session }: { session: PluginPanelSession })
               scriptError={sandboxScriptError}
               contextPayload={sandboxContextPayload}
               actionTargets={sandboxActionTargets}
+              imageAnalysisState={imageAnalysisState}
               onExecuteAction={executeAction}
+              onRunImageAnalysis={runImageAnalysis}
+              onUpdateHeatmapDisplay={updateHeatmapDisplay}
               onRetryScript={retryCurrentPanel}
             />
           ) : loading && !view ? (

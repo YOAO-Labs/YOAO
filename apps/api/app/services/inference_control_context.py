@@ -6,30 +6,13 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from yoao.contracts.inference.backend_control import BACKEND_CONTROL_ENDPOINTS
 from yoao.contracts.inference.backend_control_client import BackendControlHttpClient
 from yoao.contracts.inference.backend_endpoint import BackendEndpointBinding
 from app.modules.workspace.config import secret_source
 
 from app.config import settings
 from app.services.ml_routing.authority import RoutingAuthority, lifecycle_control
-
-_READ_OPERATIONS = frozenset(
-    {
-        "setup",
-        "health_meta",
-        "catalog_fallback",
-        "stats",
-        "trained_model_receipt",
-        "managed_evaluation_profile",
-        "managed_evaluation_receipt",
-        "versions",
-        "plugin_ui_rpc",
-    }
-)
-_CONTROL_OPERATIONS = frozenset({"unload", "reload", "terminal_drain"})
-_SCOPE_OPERATIONS = frozenset(
-    {"warmup", "install_trained_model", "managed_evaluation_seal"}
-)
 
 
 def backend_control_http_client() -> BackendControlHttpClient:
@@ -56,11 +39,14 @@ class _OperationContext:
 def backend_control_operation_context_factory(db):
     @asynccontextmanager
     async def operation_context(operation, registry_id, *, expected_topology=None):
+        if operation not in BACKEND_CONTROL_ENDPOINTS:
+            raise ValueError("Unsupported registered backend control operation")
+        _, binding_kind = BACKEND_CONTROL_ENDPOINTS[operation]
         request_id = uuid.uuid4()
         client = backend_control_http_client()
-        if operation in _READ_OPERATIONS:
+        if binding_kind is None:
             yield _OperationContext(request_id, None, client, db)
-        elif operation in _CONTROL_OPERATIONS:
+        elif binding_kind == "control":
             async with lifecycle_control(
                 db,
                 registry_id,
@@ -76,7 +62,7 @@ def backend_control_operation_context_factory(db):
                     capability=control.capability,
                 )
                 yield _OperationContext(request_id, binding, client, db)
-        elif operation in _SCOPE_OPERATIONS:
+        else:
             authority = RoutingAuthority()
             scope = await authority.acquire(
                 registry_id=registry_id,
@@ -97,7 +83,5 @@ def backend_control_operation_context_factory(db):
                 succeeded = True
             finally:
                 await authority.close(scope, "success" if succeeded else "cancel")
-        else:
-            raise ValueError("Unsupported registered backend control operation")
 
     return operation_context

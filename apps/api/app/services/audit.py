@@ -157,6 +157,7 @@ class AuditAction(str, Enum):
     PLUGIN_UI_PROPOSAL_COMMIT = "plugin_ui.proposal_commit"
     PLUGIN_UI_SUMMARY_READ = "plugin_ui.summary_read"
     PLUGIN_UI_SCRIPT_LOAD = "plugin_ui.script_load"
+    PLUGIN_UI_IMAGE_ANALYSIS = "plugin_ui.image_analysis"
     PLUGIN_WORKBENCH_INSTALL = "plugin_workbench.install"
     PLUGIN_WORKBENCH_UPDATE = "plugin_workbench.update"
     PLUGIN_WORKBENCH_ROLLBACK = "plugin_workbench.rollback"

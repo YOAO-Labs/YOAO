@@ -25,9 +25,9 @@ from .rpc import (
     validate_plugin_ui_identifier,
 )
 
-PLUGIN_UI_SANDBOX_BRIDGE_VERSION = "1.0"
+PLUGIN_UI_SANDBOX_BRIDGE_VERSION = "1.1"
 PLUGIN_UI_SANDBOX_BRIDGE_MAJOR = 1
-PLUGIN_UI_SANDBOX_BRIDGE_MINOR = 0
+PLUGIN_UI_SANDBOX_BRIDGE_MINOR = 1
 PLUGIN_UI_SANDBOX_UI_PROTOCOL = "yoao-sandbox-ui/v1"
 PLUGIN_UI_SANDBOX_MAX_SCRIPT_BYTES = 131_072
 PLUGIN_UI_SANDBOX_ENTRY_FILENAME = "panel.worker.js"
@@ -44,6 +44,14 @@ PLUGIN_UI_SANDBOX_BASE_CAPABILITIES: tuple[str, ...] = (
     "action.seek_frame",
     "action.invoke_rpc",
 )
+PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES: tuple[str, ...] = (
+    "image.analyze_read_only",
+    "overlay.heatmap_2d",
+)
+PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES: tuple[str, ...] = (
+    *PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
+    *PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
+)
 PLUGIN_UI_SANDBOX_SUMMARY_FIELD_NAMES: tuple[str, ...] = (
     "label",
     "type",
@@ -56,6 +64,7 @@ PLUGIN_UI_SANDBOX_ALLOWED_ACTIONS: tuple[str, ...] = (
     "focus_annotation",
     "seek_frame",
     "invoke_rpc",
+    "analyze_image",
 )
 PLUGIN_UI_SANDBOX_TREE_MAX_DEPTH = 8
 PLUGIN_UI_SANDBOX_TREE_MAX_NODES = 500
@@ -90,21 +99,33 @@ SandboxDataSource = Literal["task_summary", "backend_rpc"]
 SandboxSummaryFieldName = Literal[
     "label", "type", "frame_index", "track_id", "is_locked"
 ]
-SandboxAllowedAction = Literal["focus_annotation", "seek_frame", "invoke_rpc"]
+SandboxAllowedAction = Literal[
+    "focus_annotation", "seek_frame", "invoke_rpc", "analyze_image"
+]
 
 _ACTION_TO_CAPABILITY: dict[str, str] = {
     "focus_annotation": "action.focus_annotation",
     "seek_frame": "action.seek_frame",
     "invoke_rpc": "action.invoke_rpc",
+    "analyze_image": "image.analyze_read_only",
 }
-_BASE_CAPABILITY_SET = frozenset(PLUGIN_UI_SANDBOX_BASE_CAPABILITIES)
-_SUMMARY_CAPABILITY_FORBIDDEN = frozenset({"rpc.read_only", "action.invoke_rpc"})
+_SUPPORTED_CAPABILITY_SET = frozenset(PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES)
+_SUMMARY_CAPABILITY_FORBIDDEN = frozenset(
+    {
+        "rpc.read_only",
+        "action.invoke_rpc",
+        *PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
+    }
+)
 _BACKEND_CAPABILITY_FORBIDDEN = frozenset({"summary.read"})
 _TONES = frozenset({"neutral", "info", "positive", "caution", "danger"})
 _ALERT_TONES = frozenset({"info", "positive", "caution", "danger"})
 _DIFF_KINDS = frozenset({"equal", "insert", "delete", "replace"})
 _BUTTON_STYLES = frozenset({"default", "primary", "ghost"})
-_INPUT_KINDS = frozenset({"text", "search", "number"})
+_INPUT_KINDS = frozenset({"text", "search", "number", "range"})
+_HEATMAP_COLORMAP_SET = frozenset(
+    {"inferno", "viridis", "turbo", "magma", "jet", "grayscale"}
+)
 
 
 def validate_sandbox_entry_path(value: str, *, label: str = "sandbox.entry") -> str:
@@ -227,7 +248,7 @@ class PluginUiSandboxSpecV1(BaseModel):
     data_source: SandboxDataSource
     summary_fields: PluginUiSummaryFieldsV1 | None = None
     allowed_actions: list[SandboxAllowedAction] = Field(
-        default_factory=list, max_length=3
+        default_factory=list, max_length=4
     )
 
     @field_validator("entry")
@@ -265,7 +286,7 @@ class PluginUiSandboxSpecV1(BaseModel):
             validate_plugin_ui_identifier(
                 cap, label="panels[].sandbox.required_capabilities[]"
             )
-            if cap not in _BASE_CAPABILITY_SET:
+            if cap not in _SUPPORTED_CAPABILITY_SET:
                 raise ValueError(
                     f"panels[].sandbox.required_capabilities contains unknown or unsupported capability {cap!r}"
                 )
@@ -308,14 +329,18 @@ class PluginUiSandboxSpecV1(BaseModel):
                 raise ValueError(
                     "task_summary panels cannot declare allowed_actions='invoke_rpc'"
                 )
+            if "analyze_image" in self.allowed_actions:
+                raise ValueError(
+                    "task_summary panels cannot declare allowed_actions='analyze_image'"
+                )
         else:
             if self.summary_fields is not None:
                 raise ValueError(
                     "panels[].sandbox.summary_fields is not allowed when data_source='backend_rpc'"
                 )
-            if "rpc.read_only" not in caps:
+            if "rpc.read_only" not in caps and "image.analyze_read_only" not in caps:
                 raise ValueError(
-                    "panels[].sandbox.required_capabilities must include 'rpc.read_only' for data_source='backend_rpc'"
+                    "panels[].sandbox.required_capabilities must include 'rpc.read_only' or 'image.analyze_read_only' for data_source='backend_rpc'"
                 )
             forbidden = sorted(caps & _BACKEND_CAPABILITY_FORBIDDEN)
             if forbidden:
@@ -496,6 +521,9 @@ def _validate_sandbox_node(
             "value",
             "placeholder",
             "input_type",
+            "min",
+            "max",
+            "step",
             "event_id",
             "disabled",
         }
@@ -515,6 +543,12 @@ def _validate_sandbox_node(
         if type(val) is not str or len(val) > 512 or has_control_chars(val):
             raise ValueError(f"{path}.value: must be printable string <= 512 chars")
         out_in["value"] = val
+        for bound_key in ("min", "max", "step"):
+            if node.get(bound_key) is not None:
+                bound_val = node[bound_key]
+                if type(bound_val) not in (int, float) or not math.isfinite(bound_val):
+                    raise ValueError(f"{path}.{bound_key}: must be a finite number")
+                out_in[bound_key] = float(bound_val)
         if node.get("label") is not None:
             out_in["label"] = validate_canonical_text(
                 node["label"], max_length=64, label=f"{path}.label"
@@ -809,7 +843,7 @@ def validate_sandbox_ui_tree(payload: Any) -> dict[str, Any]:
     """Validate a yoao-sandbox-ui/v1 render payload emitted by a sandboxed worker."""
     if not isinstance(payload, Mapping):
         raise ValueError("sandbox UI payload must be an object")
-    extra = set(payload) - {"protocol", "root", "host_actions"}
+    extra = set(payload) - {"protocol", "root", "host_actions", "heatmap_display"}
     if extra:
         raise ValueError(f"sandbox UI payload has unexpected keys: {sorted(extra)}")
     if payload.get("protocol") != PLUGIN_UI_SANDBOX_UI_PROTOCOL:
@@ -833,9 +867,24 @@ def validate_sandbox_ui_tree(payload: Any) -> dict[str, Any]:
         a_path = f"host_actions[{idx}]"
         if not isinstance(act, Mapping):
             raise ValueError(f"{a_path}: must be an object")
-        a_extra = set(act) - {"id", "label", "action_ref", "style", "disabled"}
-        if a_extra:
-            raise ValueError(f"{a_path}: unexpected keys {sorted(a_extra)}")
+        act_kind = act.get("kind")
+        if act_kind == "analyze_image":
+            a_extra = set(act) - {
+                "id",
+                "label",
+                "kind",
+                "model_id",
+                "target",
+                "params",
+                "style",
+                "disabled",
+            }
+            if a_extra:
+                raise ValueError(f"{a_path}: unexpected keys {sorted(a_extra)}")
+        else:
+            a_extra = set(act) - {"id", "label", "action_ref", "style", "disabled"}
+            if a_extra:
+                raise ValueError(f"{a_path}: unexpected keys {sorted(a_extra)}")
         aid = validate_canonical_text(
             act.get("id"), max_length=64, label=f"{a_path}.id"
         )
@@ -845,27 +894,92 @@ def validate_sandbox_ui_tree(payload: Any) -> dict[str, Any]:
         label = validate_canonical_text(
             act.get("label"), max_length=64, label=f"{a_path}.label"
         )
-        action_ref = _validate_action_ref(act.get("action_ref"), f"{a_path}.action_ref")
         style = act.get("style", "default")
         if style not in _BUTTON_STYLES:
             raise ValueError(f"{a_path}.style: unsupported style")
         disabled = act.get("disabled", False)
         if type(disabled) is not bool:
             raise ValueError(f"{a_path}.disabled: must be boolean")
-        host_actions.append(
-            {
-                "id": aid,
-                "label": label,
-                "action_ref": action_ref,
-                "style": style,
-                "disabled": disabled,
-            }
-        )
-    out = {
+        if act_kind == "analyze_image":
+            model_id = validate_canonical_text(
+                act.get("model_id"), max_length=128, label=f"{a_path}.model_id"
+            )
+            raw_target = act.get("target", {})
+            if not isinstance(raw_target, Mapping) or len(raw_target) > 8:
+                raise ValueError(f"{a_path}.target: must be an object with <= 8 keys")
+            target_out: dict[str, str] = {}
+            for tk, tv in raw_target.items():
+                ck = validate_plugin_ui_identifier(tk, label=f"{a_path}.target key")
+                cv = validate_canonical_text(
+                    tv, max_length=128, label=f"{a_path}.target.{ck}"
+                )
+                target_out[ck] = cv
+            raw_params = act.get("params", {})
+            if not isinstance(raw_params, Mapping):
+                raise ValueError(f"{a_path}.params: must be an object")
+            host_actions.append(
+                {
+                    "id": aid,
+                    "label": label,
+                    "kind": "analyze_image",
+                    "model_id": model_id,
+                    "target": target_out,
+                    "params": dict(raw_params),
+                    "style": style,
+                    "disabled": disabled,
+                }
+            )
+        else:
+            action_ref = _validate_action_ref(
+                act.get("action_ref"), f"{a_path}.action_ref"
+            )
+            host_actions.append(
+                {
+                    "id": aid,
+                    "label": label,
+                    "action_ref": action_ref,
+                    "style": style,
+                    "disabled": disabled,
+                }
+            )
+    out: dict[str, Any] = {
         "protocol": PLUGIN_UI_SANDBOX_UI_PROTOCOL,
         "root": root,
         "host_actions": host_actions,
     }
+    if "heatmap_display" in payload and payload["heatmap_display"] is None:
+        out["heatmap_display"] = None
+    elif "heatmap_display" in payload:
+        raw_hd = payload["heatmap_display"]
+        if not isinstance(raw_hd, Mapping):
+            raise ValueError("heatmap_display must be an object or null")
+        hd_extra = set(raw_hd) - {"result_ref", "visible", "colormap", "opacity"}
+        if hd_extra:
+            raise ValueError(f"heatmap_display has unexpected keys: {sorted(hd_extra)}")
+        result_ref = _validate_action_ref(
+            raw_hd.get("result_ref"), "heatmap_display.result_ref"
+        )
+        visible = raw_hd.get("visible")
+        if type(visible) is not bool:
+            raise ValueError("heatmap_display.visible must be boolean")
+        colormap = raw_hd.get("colormap", "inferno")
+        if colormap not in _HEATMAP_COLORMAP_SET:
+            raise ValueError("heatmap_display.colormap is not supported")
+        opacity = raw_hd.get("opacity", 0.55)
+        if (
+            type(opacity) not in (int, float)
+            or not math.isfinite(opacity)
+            or not (0.0 <= float(opacity) <= 1.0)
+        ):
+            raise ValueError(
+                "heatmap_display.opacity must be a finite number in [0, 1]"
+            )
+        out["heatmap_display"] = {
+            "result_ref": result_ref,
+            "visible": visible,
+            "colormap": colormap,
+            "opacity": float(opacity),
+        }
     encoded = json.dumps(
         out,
         sort_keys=True,
@@ -888,12 +1002,14 @@ __all__ = [
     "PLUGIN_UI_SANDBOX_BRIDGE_VERSION",
     "PLUGIN_UI_SANDBOX_DATA_SOURCES",
     "PLUGIN_UI_SANDBOX_ENTRY_FILENAME",
+    "PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES",
     "PLUGIN_UI_SANDBOX_MAX_HOST_ACTIONS",
     "PLUGIN_UI_SANDBOX_MAX_SCRIPT_BYTES",
     "PLUGIN_UI_SANDBOX_MAX_SUMMARY_ATTRIBUTES",
     "PLUGIN_UI_SANDBOX_MEDIA_TYPES",
     "PLUGIN_UI_SANDBOX_NODE_TYPES",
     "PLUGIN_UI_SANDBOX_SUMMARY_FIELD_NAMES",
+    "PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES",
     "PLUGIN_UI_SANDBOX_TARGETS",
     "PLUGIN_UI_SANDBOX_TREE_MAX_BYTES",
     "PLUGIN_UI_SANDBOX_TREE_MAX_DEPTH",

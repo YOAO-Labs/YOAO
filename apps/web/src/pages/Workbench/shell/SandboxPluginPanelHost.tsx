@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
+import { resolveImageAnalysisTarget, sameImageAnalysisTarget } from "../../../api/pluginUi";
 import type {
   PluginUiActionTarget,
   PluginUiActionV1,
+  PluginUiImageAnalysisSpec,
   PluginUiPanelDiscoveryItem,
   PluginUiSandboxMeta,
   PluginUiTaskSummaryPayload,
+  SandboxActionRefHostButton,
+  SandboxAnalyzeImageHostButton,
+  SandboxHeatmapDisplayDirective,
   SandboxHostActionButton,
 } from "../../../api/pluginUi";
+import type {
+  PluginImageAnalysisSessionState,
+  RunImageAnalysisInput,
+} from "../state/useWorkbenchPluginBridge";
 import { Button } from "../../../components/ui/Button";
 import { Spinner } from "../../../components/shadcn/ui/spinner";
 
@@ -22,7 +31,10 @@ export interface SandboxPluginPanelHostProps {
   scriptError: string | null;
   contextPayload: Record<string, unknown> | null;
   actionTargets: readonly PluginUiActionTarget[];
+  imageAnalysisState?: PluginImageAnalysisSessionState | null;
   onExecuteAction: (action: PluginUiActionV1) => Promise<void> | void;
+  onRunImageAnalysis?: (input: RunImageAnalysisInput) => Promise<void> | void;
+  onUpdateHeatmapDisplay?: (directive: SandboxHeatmapDisplayDirective | null) => void;
   onRetryScript?: () => void;
 }
 
@@ -87,6 +99,15 @@ function bindContext({ payload, targets }: ContextSnapshot) {
       },
     };
   }
+  if (payload.data_source === "image_analysis") {
+    return {
+      boundTargets,
+      payload: {
+        data_source: "image_analysis",
+        image_analysis: payload.image_analysis,
+      },
+    };
+  }
   const summary = payload.summary as PluginUiTaskSummaryPayload;
   return {
     boundTargets,
@@ -135,6 +156,76 @@ function resolveHostAction(
   return null;
 }
 
+function resolveAnalyzeImageButton(
+  button: SandboxAnalyzeImageHostButton,
+  sandbox: PluginUiSandboxMeta,
+  imageAnalysis: PluginUiImageAnalysisSpec | null | undefined,
+): RunImageAnalysisInput | null {
+  if (
+    !imageAnalysis ||
+    !sandbox.allowed_actions?.includes("analyze_image") ||
+    !sandbox.required_capabilities?.includes("image.analyze_read_only") ||
+    !sandbox.required_capabilities?.includes("overlay.heatmap_2d")
+  ) {
+    return null;
+  }
+  const model = imageAnalysis.models.find((m) => m.model_id === button.model_id);
+  if (!model) return null;
+  const target = resolveImageAnalysisTarget(model, button.target ?? {});
+  if (!target) return null;
+  return {
+    model_id: model.model_id,
+    target,
+    params: button.params && typeof button.params === "object" ? button.params : {},
+  };
+}
+
+interface SubmittedAnalysis {
+  buttonId: string;
+  request: RunImageAnalysisInput;
+}
+
+function analysisSelectionChanged(
+  submitted: SubmittedAnalysis,
+  actions: readonly SandboxHostActionButton[],
+  sandbox: PluginUiSandboxMeta,
+  spec: PluginUiImageAnalysisSpec,
+): boolean {
+  const buttons = actions.filter(
+    (button): button is SandboxAnalyzeImageHostButton => button.kind === "analyze_image",
+  );
+  if (!buttons.length) return false;
+  const selected = buttons.find((button) => button.id === submitted.buttonId);
+  const matches = (button: SandboxAnalyzeImageHostButton) => {
+    const next = resolveAnalyzeImageButton(button, sandbox, spec);
+    return (
+      next?.model_id === submitted.request.model_id &&
+      sameImageAnalysisTarget(next.target, submitted.request.target)
+    );
+  };
+  return selected ? !matches(selected) : !buttons.some(matches);
+}
+
+function buildContextWithAnalysis(
+  basePayload: Record<string, unknown>,
+  imageAnalysis: PluginUiImageAnalysisSpec | null | undefined,
+  analysisState: PluginImageAnalysisSessionState | null | undefined,
+): Record<string, unknown> {
+  if (!imageAnalysis) return basePayload;
+  return {
+    ...basePayload,
+    image_analysis: {
+      protocol: imageAnalysis.protocol ?? "yoao-image-analysis/v1",
+      output_types: imageAnalysis.output_types ?? ["heatmap_2d"],
+      models: imageAnalysis.models,
+      status: analysisState?.status ?? "idle",
+      error: analysisState?.error ?? null,
+      active_result: analysisState?.activeResult ?? null,
+      display: analysisState?.display ?? null,
+    },
+  };
+}
+
 function SandboxError({ message, retry }: { message: string; retry: () => void }) {
   return (
     <div
@@ -171,7 +262,10 @@ export function SandboxPluginPanelHost({
   scriptError,
   contextPayload,
   actionTargets,
+  imageAnalysisState,
   onExecuteAction,
+  onRunImageAnalysis,
+  onUpdateHeatmapDisplay,
   onRetryScript,
 }: SandboxPluginPanelHostProps) {
   const [attempt, setAttempt] = useState(0);
@@ -217,7 +311,10 @@ export function SandboxPluginPanelHost({
       panel={panel}
       sandbox={panel.sandbox}
       scriptSource={scriptSource}
+      imageAnalysisState={imageAnalysisState}
       onExecuteAction={onExecuteAction}
+      onRunImageAnalysis={onRunImageAnalysis}
+      onUpdateHeatmapDisplay={onUpdateHeatmapDisplay}
       retry={retry}
     />
   );
@@ -236,9 +333,20 @@ function SandboxSession({
   panel,
   sandbox,
   scriptSource,
+  imageAnalysisState,
   onExecuteAction,
+  onRunImageAnalysis,
+  onUpdateHeatmapDisplay,
   retry,
-}: Pick<SandboxPluginPanelHostProps, "panel" | "sessionEpoch" | "onExecuteAction"> & {
+}: Pick<
+  SandboxPluginPanelHostProps,
+  | "panel"
+  | "sessionEpoch"
+  | "imageAnalysisState"
+  | "onExecuteAction"
+  | "onRunImageAnalysis"
+  | "onUpdateHeatmapDisplay"
+> & {
   context: ContextSnapshot;
   scriptSource: string;
   sandbox: PluginUiSandboxMeta;
@@ -252,12 +360,18 @@ function SandboxSession({
   const [error, setError] = useState<string | null>(null);
   const [actions, setActions] = useState<readonly SandboxHostActionButton[]>([]);
   const [busy, setBusy] = useState(false);
+  const submittedAnalysis = useRef<SubmittedAnalysis | null>(null);
+  const latestAnalysisState = useRef(imageAnalysisState);
+  latestAnalysisState.current = imageAnalysisState;
+  const latestOnUpdateHeatmapDisplay = useRef(onUpdateHeatmapDisplay);
+  latestOnUpdateHeatmapDisplay.current = onUpdateHeatmapDisplay;
 
   const dispose = useCallback(() => {
     window.clearTimeout(handshakeTimer.current);
     const channel = activeChannel.current;
     if (!channel) return;
     activeChannel.current = null;
+    if (latestAnalysisState.current) latestOnUpdateHeatmapDisplay.current?.(null);
     channel.port.onmessage = null;
     channel.port.postMessage({ type: "host:dispose", ...channel.envelope });
     channel.port.close();
@@ -321,10 +435,36 @@ function SandboxSession({
         channel.phase = "ready";
         window.clearTimeout(handshakeTimer.current);
         setReady(true);
-        port.postMessage({ type: "host:context", ...envelope, payload: bound.payload });
+        port.postMessage({
+          type: "host:context",
+          ...envelope,
+          payload: buildContextWithAnalysis(
+            bound.payload,
+            panel.image_analysis,
+            latestAnalysisState.current,
+          ),
+        });
       } else if (msg.type === "sandbox:rendered" && channel.phase === "ready") {
         channel.actions = Array.isArray(msg.payload?.host_actions) ? msg.payload.host_actions : [];
         setActions(channel.actions);
+        if (
+          panel.image_analysis &&
+          latestAnalysisState.current &&
+          sandbox.required_capabilities?.includes("overlay.heatmap_2d")
+        ) {
+          const display = msg.payload?.heatmap_display;
+          const submitted = submittedAnalysis.current;
+          if (
+            display === null ||
+            (submitted &&
+              analysisSelectionChanged(submitted, channel.actions, sandbox, panel.image_analysis))
+          ) {
+            submittedAnalysis.current = null;
+            latestOnUpdateHeatmapDisplay.current?.(null);
+          } else if (display !== undefined) {
+            latestOnUpdateHeatmapDisplay.current?.(display);
+          }
+        }
       } else if (msg.type === "sandbox:error") {
         dispose();
         setError(
@@ -341,11 +481,23 @@ function SandboxSession({
     context.id,
     dispose,
     loadedFrame,
+    panel.image_analysis,
     panel.panel_id,
     sandbox,
     scriptSource,
     sessionEpoch,
   ]);
+
+  useEffect(() => {
+    if (!ready || error || !panel.image_analysis) return;
+    const channel = activeChannel.current;
+    if (!channel || channel.phase !== "ready") return;
+    channel.port.postMessage({
+      type: "host:context",
+      ...channel.envelope,
+      payload: buildContextWithAnalysis(bound.payload, panel.image_analysis, imageAnalysisState),
+    });
+  }, [bound.payload, error, imageAnalysisState, panel.image_analysis, ready]);
 
   useEffect(() => {
     if (!ready || error) return;
@@ -365,25 +517,44 @@ function SandboxSession({
     return () => observer.disconnect();
   }, [ready, error]);
 
-  const execute = async (button: SandboxHostActionButton, action: PluginUiActionV1) => {
-    if (busy || button.disabled || activeChannel.current?.actions !== actions) return;
+  type ResolvedControl =
+    | { kind: "action"; button: SandboxActionRefHostButton; action: PluginUiActionV1 }
+    | {
+        kind: "analyze_image";
+        button: SandboxAnalyzeImageHostButton;
+        request: RunImageAnalysisInput;
+      };
+
+  const execute = async (control: ResolvedControl) => {
+    if (busy || control.button.disabled || activeChannel.current?.actions !== actions) return;
+    if (control.kind === "analyze_image") {
+      submittedAnalysis.current = { buttonId: control.button.id, request: control.request };
+      await onRunImageAnalysis?.(control.request);
+      return;
+    }
     setBusy(true);
     try {
-      await onExecuteAction(action);
+      await onExecuteAction(control.action);
     } finally {
       setBusy(false);
     }
   };
 
   if (error) return <SandboxError message={error} retry={retry} />;
-  const controls = actions.flatMap((button) => {
+  const controls: ResolvedControl[] = actions.flatMap((button): ResolvedControl[] => {
+    if (button.kind === "analyze_image") {
+      if (!imageAnalysisState || !onRunImageAnalysis) return [];
+      const request = resolveAnalyzeImageButton(button, sandbox, panel.image_analysis);
+      return request ? [{ kind: "analyze_image", button, request }] : [];
+    }
     const action = resolveHostAction(
       bound.boundTargets.get(button.action_ref),
       sandbox,
       panel.methods,
     );
-    return action ? [{ button, action }] : [];
+    return action ? [{ kind: "action", button, action }] : [];
   });
+  const analysisRunning = imageAnalysisState?.status === "running";
   return (
     <div
       className="flex flex-1 flex-col"
@@ -409,31 +580,45 @@ function SandboxSession({
       </div>
       {controls.length > 0 && (
         <div
-          className="flex flex-wrap items-center gap-1.5 border-t border-border bg-muted/40 px-3 py-2"
+          className="flex max-h-1/2 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-border bg-muted/40 px-3 py-2"
           data-testid="sandbox-host-actions"
           role="region"
           aria-label="宿主授权动作"
         >
-          {controls.map(({ button, action }) => (
-            <Button
-              key={`${button.id}:${button.action_ref}`}
-              type="button"
-              size="sm"
-              className="h-auto min-h-(--sc-ctrl-h-sm) max-w-full whitespace-normal wrap-anywhere"
-              variant={
-                button.style === "primary"
-                  ? "primary"
-                  : button.style === "ghost"
-                    ? "ghost"
-                    : "default"
-              }
-              disabled={button.disabled || busy}
-              onClick={() => void execute(button, action)}
-              data-testid={`sandbox-host-action-${button.id}`}
-            >
-              {action.label}
-            </Button>
-          ))}
+          {controls.map((control) => {
+            const { button } = control;
+            const key =
+              control.kind === "analyze_image"
+                ? `${control.button.id}:analyze:${control.button.model_id}`
+                : `${control.button.id}:${control.button.action_ref}`;
+            const label =
+              control.kind === "analyze_image"
+                ? `分析当前图片（发送给模型 ${control.request.model_id}）`
+                : control.action.label;
+            return (
+              <Button
+                key={key}
+                type="button"
+                size="sm"
+                className="h-auto min-h-(--sc-ctrl-h-sm) max-w-full py-1 text-balance leading-(--sc-leading-sm) whitespace-normal wrap-anywhere"
+                variant={
+                  button.style === "primary"
+                    ? "primary"
+                    : button.style === "ghost"
+                      ? "ghost"
+                      : "default"
+                }
+                disabled={
+                  button.disabled || busy || (control.kind === "analyze_image" && analysisRunning)
+                }
+                onClick={() => void execute(control)}
+                data-agent-confirm={control.kind === "analyze_image" ? label : undefined}
+                data-testid={`sandbox-host-action-${button.id}`}
+              >
+                {label}
+              </Button>
+            );
+          })}
         </div>
       )}
     </div>

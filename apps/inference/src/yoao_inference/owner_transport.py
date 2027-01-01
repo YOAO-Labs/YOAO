@@ -17,7 +17,10 @@ from typing import Any, Literal
 
 
 import httpx
-from yoao.contracts.inference.backend_control import BackendControlRequest
+from yoao.contracts.inference.backend_control import (
+    BACKEND_CONTROL_ENDPOINTS,
+    BackendControlRequest,
+)
 from yoao.contracts.inference.backend_endpoint import (
     BackendEndpointAuthority,
     BackendEndpointBinding,
@@ -76,46 +79,6 @@ _GPU_CONTROL_PATHS = {
     "unload": ("POST", "/unload"),
     "terminal_drain": ("POST", "/lifecycle/terminal-drain-signed"),
 }
-_BACKEND_CONTROL_PURPOSES = {
-    "setup": "setup",
-    "health_meta": "health_observation",
-    "unload": "lifecycle",
-    "terminal_drain": "lifecycle",
-    "reload": "lifecycle",
-    "warmup": "execution",
-    "catalog_fallback": "catalog_fallback",
-    "stats": "stats",
-    "install_trained_model": "execution",
-    "trained_model_receipt": "backend_read",
-    "managed_evaluation_profile": "backend_read",
-    "managed_evaluation_receipt": "backend_read",
-    "managed_evaluation_seal": "execution",
-    "versions": "backend_read",
-    "plugin_ui_rpc": "backend_read",
-}
-_BACKEND_CONTROL_READS = frozenset(
-    {
-        "setup",
-        "health_meta",
-        "catalog_fallback",
-        "stats",
-        "trained_model_receipt",
-        "managed_evaluation_profile",
-        "managed_evaluation_receipt",
-        "versions",
-        "plugin_ui_rpc",
-    }
-)
-_BACKEND_CONTROL_MUTATIONS = frozenset(
-    {
-        "unload",
-        "terminal_drain",
-        "reload",
-        "warmup",
-        "install_trained_model",
-        "managed_evaluation_seal",
-    }
-)
 
 
 def _json_value(value: Any) -> Any:
@@ -489,7 +452,32 @@ class RoutingModelRequestContextFactory:
             or endpoint.authority != route_binding.endpoint_authority()
         ):
             raise RoutingUnavailable()
-        identity = _transport_identity(endpoint)
+        return _model_request_context(
+            self._routing_runtime, request, endpoint, route_binding
+        )
+
+
+def _model_request_context(
+    runtime: RoutingRuntime,
+    request: FrozenModelOperation | BackendControlRequest,
+    endpoint: BackendEndpointSnapshot,
+    route_binding: ModelExecutionRouteBinding | BackendEndpointBinding,
+) -> RequestContext:
+    """Prepare a one-shot attempt and recheck the captured approval at send time."""
+    identity = _transport_identity(endpoint)
+    attempt_id = request.request_id
+    if isinstance(request, BackendControlRequest):
+        if request.operation != "plugin_image_analysis" or request.body is None:
+            raise RoutingUnavailable()
+        target = _backend_control_target(request)
+        member_id = boot_id = None
+        revalidate = False
+        check_approval = plugin_requires_asset_approval(endpoint.extra_params)
+        model_id = request.body["payload"].get("model_id")
+        variants = request.body["model_variants"]
+    else:
+        target = None
+        member_id = request.selected_member_id
         revalidate = (
             endpoint.gpu_resource_id is not None
             and request.selected_pool_id is not None
@@ -498,7 +486,7 @@ class RoutingModelRequestContextFactory:
         residency = health.get("residency") if isinstance(health, Mapping) else None
         raw_boot = residency.get("boot_id") if isinstance(residency, Mapping) else None
         boot_id = raw_boot if type(raw_boot) is str and raw_boot else None
-        if revalidate and type(request.selected_member_id) is not uuid.UUID:
+        if revalidate and type(member_id) is not uuid.UUID:
             raise RoutingUnavailable()
         context = request.context or {}
         check_approval = (
@@ -507,121 +495,123 @@ class RoutingModelRequestContextFactory:
         )
         model_id = context.get("model_id") if check_approval else None
         variants = context.get("model_variants") if check_approval else None
-        if (
-            check_approval
-            and plugin_asset_reason(
-                endpoint.extra_params,
-                endpoint.plugin_asset_approval,
-                model_id,
-                variants,
-            )
-            is not None
-        ):
-            raise ModelDispatchDenied()
-        dispatch_binding = {
-            "member_id": None
-            if request.selected_member_id is None
-            else str(request.selected_member_id),
-            "boot_id": boot_id,
-            "revalidate": revalidate,
-            "health_max_age_seconds": self._routing_runtime.manager.health_max_age_seconds,
-            "model_id": model_id,
-            "model_variants": _json_value(variants),
-            "check_approval": check_approval,
-            "approval": _json_value(endpoint.plugin_asset_approval)
-            if check_approval
-            else None,
-        }
+    if (
+        check_approval
+        and plugin_asset_reason(
+            endpoint.extra_params, endpoint.plugin_asset_approval, model_id, variants
+        )
+        is not None
+    ):
+        raise ModelDispatchDenied()
+    dispatch_binding = {
+        "member_id": None if member_id is None else str(member_id),
+        "boot_id": boot_id,
+        "revalidate": revalidate,
+        "health_max_age_seconds": runtime.manager.health_max_age_seconds,
+        "model_id": model_id,
+        "model_variants": _json_value(variants),
+        "check_approval": check_approval,
+        "approval": _json_value(endpoint.plugin_asset_approval)
+        if check_approval
+        else None,
+    }
 
-        @asynccontextmanager
-        async def request_context(http_request):
-            if http_request.method in _READ_METHODS:
-                yield _ReadOnlyGrant()
-                return
-            attempt_id = request.request_id
-            async with self._routing_runtime.transport_subject_issuer(
-                parent_kind="scope",
-                parent_id=route_binding.scope_id,
-                capability=route_binding.capability,
-                attempt_id=attempt_id,
-                transport_identity=identity,
-            ) as subject:
-                body = {
-                    "scope_id": str(route_binding.scope_id),
-                    "capability": route_binding.capability,
-                    "attempt_id": str(attempt_id),
-                    "method": http_request.method,
-                    "path": http_request.url.path,
-                    "transport_subject": subject,
-                }
-                command_id = uuid.uuid5(attempt_id, "model-begin")
-                command = make_routing_command("begin", body, request_id=command_id)
-                begin_task = asyncio.create_task(
-                    self._routing_runtime.begin_model(
-                        command,
-                        member_id=request.selected_member_id,
-                        boot_id=boot_id,
-                        revalidate=revalidate,
-                        binding=dispatch_binding,
-                    )
-                )
-                try:
-                    reply = await asyncio.shield(begin_task)
-                except asyncio.CancelledError:
-                    reply = await asyncio.shield(begin_task)
-                    if (
-                        isinstance(reply, RoutingResult)
-                        and reply.state == "committed"
-                        and isinstance(reply.result, RoutingBeginResult)
-                    ):
-                        actual = reply.result.scope
-                        grant = _RoutingRequestGrant(
-                            self._routing_runtime,
-                            actual.id,
-                            actual.capability,
-                            attempt_id,
-                            reply.result.headers,
-                            dispatch_binding=dispatch_binding,
-                        )
-                        await asyncio.shield(grant.not_sent())
-                    raise
-                if (
-                    not isinstance(reply, RoutingResult)
-                    or reply.request_id != command_id
-                    or reply.operation != "begin"
-                    or reply.state != "committed"
-                ):
-                    raise RoutingUnavailable()
-                if isinstance(reply.result, RoutingRejectedResult):
-                    raise ModelDispatchDenied()
-                begun = reply.result
-            if (
-                not isinstance(begun, RoutingBeginResult)
-                or begun.attempt_id != attempt_id
+    def grant_for(begun: RoutingBeginResult) -> _RoutingRequestGrant:
+        return _RoutingRequestGrant(
+            runtime,
+            begun.scope.id,
+            begun.scope.capability,
+            attempt_id,
+            begun.headers,
+            dispatch_binding=dispatch_binding,
+        )
+
+    @asynccontextmanager
+    async def request_context(http_request):
+        if target is not None:
+            if not _matches_backend_control_target(
+                http_request, target, base_url=endpoint.url
             ):
                 raise RoutingUnavailable()
-            actual = begun.scope
-            grant = _RoutingRequestGrant(
-                self._routing_runtime,
-                actual.id,
-                actual.capability,
-                attempt_id,
-                begun.headers,
-                dispatch_binding=dispatch_binding,
+        elif http_request.method in _READ_METHODS:
+            yield _ReadOnlyGrant()
+            return
+        async with runtime.transport_subject_issuer(
+            parent_kind="scope",
+            parent_id=route_binding.scope_id,
+            capability=route_binding.capability,
+            attempt_id=attempt_id,
+            transport_identity=identity,
+        ) as subject:
+            body = {
+                "scope_id": str(route_binding.scope_id),
+                "capability": route_binding.capability,
+                "attempt_id": str(attempt_id),
+                "method": http_request.method,
+                "path": http_request.url.path,
+                "transport_subject": subject,
+            }
+            command_id = uuid.uuid5(attempt_id, "model-begin")
+            command = make_routing_command("begin", body, request_id=command_id)
+            begin_task = asyncio.create_task(
+                runtime.begin_model(
+                    command,
+                    member_id=member_id,
+                    boot_id=boot_id,
+                    revalidate=revalidate,
+                    binding=dispatch_binding,
+                )
             )
-            if revalidate and (
+            try:
+                reply = await asyncio.shield(begin_task)
+            except asyncio.CancelledError:
+                reply = await asyncio.shield(begin_task)
+                if (
+                    isinstance(reply, RoutingResult)
+                    and reply.state == "committed"
+                    and isinstance(reply.result, RoutingBeginResult)
+                ):
+                    await asyncio.shield(grant_for(reply.result).not_sent())
+                raise
+            if (
+                not isinstance(reply, RoutingResult)
+                or reply.request_id != command_id
+                or reply.operation != "begin"
+                or reply.state != "committed"
+            ):
+                raise RoutingUnavailable()
+            if isinstance(reply.result, RoutingRejectedResult):
+                raise ModelDispatchDenied()
+            begun = reply.result
+        if not isinstance(begun, RoutingBeginResult) or begun.attempt_id != attempt_id:
+            raise RoutingUnavailable()
+        actual = begun.scope
+        grant = grant_for(begun)
+        if isinstance(request, BackendControlRequest):
+            mismatch = (
+                actual.mode != "direct"
+                or actual.operation != "backend_http"
+                or actual.owner != f"backend-control:{request.operation}"
+                or actual.registry_id != request.registry_id
+                or actual.id != route_binding.scope_id
+                or actual.capability != route_binding.capability
+                or (not begun.headers and endpoint.auth_method != "none")
+            )
+        else:
+            mismatch = revalidate and (
                 actual.pool_id != request.selected_pool_id
                 or actual.registry_id != request.endpoint_registry_id
                 or actual.project_id != request.project_id
                 or actual.generation != request.topology_generation
                 or actual.id != route_binding.scope_id
                 or actual.capability != route_binding.capability
-            ):
-                await grant.not_sent()
-                raise ModelDispatchDenied()
-            yield grant
+            )
+        if mismatch:
+            await grant.not_sent()
+            raise ModelDispatchDenied()
+        yield grant
 
-        return request_context
+    return request_context
 
 
 def _backend_control_target(
@@ -670,12 +660,14 @@ def _backend_control_target(
         return "POST", "/managed-models", None
     if operation == "managed_evaluation_seal":
         return "POST", "/managed-evaluation/seal", None
-    if operation == "plugin_ui_rpc":
+    if operation in {"plugin_ui_rpc", "plugin_image_analysis"}:
         raw_method = body.get("method")
         try:
             method = validate_plugin_ui_identifier(raw_method, label="method")
         except ValueError:
             raise RoutingUnavailable() from None
+        if operation == "plugin_image_analysis":
+            return "POST", f"/plugin-image-analysis/{method}", None
         return "POST", f"/plugin-rpc/{method}", None
     raise RoutingUnavailable()
 
@@ -691,15 +683,14 @@ def _matches_backend_control_target(
     if http_request.method not in expected_methods:
         return False
     try:
-        raw_path = http_request.url.raw_path.partition(b"?")[0]
-        expected_path = httpx.URL(f"{base_url.rstrip('/')}{path}").raw_path
-        if raw_path != expected_path:
+        expected_url = httpx.URL(f"{base_url.rstrip('/')}{path}")
+        if expected_query is None:
+            return http_request.url == expected_url
+        if http_request.url.copy_with(query=None) != expected_url:
             return False
         actual_query = list(http_request.url.params.multi_items())
     except (AttributeError, UnicodeError, ValueError):
         return False
-    if expected_query is None:
-        return not actual_query
     return (
         len(actual_query) == len(expected_query)
         and dict(actual_query) == expected_query
@@ -724,20 +715,23 @@ class RoutingBackendControlRequestContextFactory:
             not isinstance(request, BackendControlRequest)
             or not isinstance(opened_endpoint, BackendEndpointSnapshot)
             or request.kind != "registered"
-            or request.operation not in _BACKEND_CONTROL_PURPOSES
+            or request.operation not in BACKEND_CONTROL_ENDPOINTS
             or request.registry_id != opened_endpoint.registry_id
             or request.request_id != opened_endpoint.request_id
             or request.endpoint_subject.registry_id != request.registry_id
             or request.endpoint_subject.request_id != request.request_id
-            or request.endpoint_subject.purpose
-            != _BACKEND_CONTROL_PURPOSES[request.operation]
-            or opened_endpoint.purpose != _BACKEND_CONTROL_PURPOSES[request.operation]
             or request.endpoint_subject.authority != opened_endpoint.authority
         ):
             raise RoutingUnavailable()
 
-        binding = getattr(request, "binding", None)
-        if request.operation in _BACKEND_CONTROL_READS:
+        purpose, binding_kind = BACKEND_CONTROL_ENDPOINTS[request.operation]
+        if (
+            request.endpoint_subject.purpose != purpose
+            or opened_endpoint.purpose != purpose
+        ):
+            raise RoutingUnavailable()
+        binding = request.binding
+        if binding_kind is None:
             if (
                 binding is not None
                 or endpoint_binding is not None
@@ -749,7 +743,7 @@ class RoutingBackendControlRequestContextFactory:
                 )
             ):
                 raise RoutingUnavailable()
-        elif request.operation in _BACKEND_CONTROL_MUTATIONS:
+        else:
             if (
                 not isinstance(binding, BackendEndpointBinding)
                 or not isinstance(endpoint_binding, BackendEndpointBinding)
@@ -759,29 +753,17 @@ class RoutingBackendControlRequestContextFactory:
                 or not _authority_matches(request.endpoint_subject.authority, binding)
                 or opened_endpoint.authority is None
                 or not _authority_matches(opened_endpoint.authority, binding)
-                or (
-                    request.operation in {"unload", "reload", "terminal_drain"}
-                    and binding.kind != "control"
-                )
-                or (
-                    request.operation
-                    in {
-                        "warmup",
-                        "install_trained_model",
-                        "managed_evaluation_seal",
-                    }
-                    and binding.kind != "scope"
-                )
+                or binding.kind != binding_kind
             ):
                 raise RoutingUnavailable()
-        else:
-            raise RoutingUnavailable()
+            if request.operation == "plugin_image_analysis":
+                return _model_request_context(
+                    self._routing_runtime, request, opened_endpoint, binding
+                )
 
         target = _backend_control_target(request)
         identity = (
-            None
-            if request.operation in _BACKEND_CONTROL_READS
-            else _transport_identity(opened_endpoint)
+            None if binding_kind is None else _transport_identity(opened_endpoint)
         )
         attempt_id = request.request_id
 
@@ -791,7 +773,7 @@ class RoutingBackendControlRequestContextFactory:
                 http_request, target, base_url=opened_endpoint.url
             ):
                 raise RoutingUnavailable()
-            if request.operation in _BACKEND_CONTROL_READS:
+            if binding_kind is None:
                 yield _ReadOnlyGrant()
                 return
             if not isinstance(binding, BackendEndpointBinding) or identity is None:

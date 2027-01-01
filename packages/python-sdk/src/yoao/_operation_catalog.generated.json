@@ -1061,7 +1061,7 @@
   "guide_resource": "yoao/AGENT_GUIDE.md",
   "authority": "Descriptions do not grant permission or prove runtime availability; the server remains authoritative.",
   "invocation_note": "This catalog describes concrete SDK and CLI interfaces; it does not provide a generic JSON request executor.",
-  "operation_count": 911,
+  "operation_count": 912,
   "operations": [
     {
       "name": "DELETE /api/v1/admin/ml-integrations/registry/{registry_id}",
@@ -50564,6 +50564,84 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ProjectPipelineApplyRequest"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "POST /api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}",
+      "method": "POST",
+      "path": "/api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}",
+      "operation_id": "post_project_plugin_image_analysis_api_v1_projects__project_id__plugins__installation_id__image_analysis__method__post",
+      "summary": "Invoke a user-initiated read-only image analysis method returning a bounded 2D heatmap",
+      "description": null,
+      "tags": [
+        "plugin-ui"
+      ],
+      "status": "uncovered",
+      "sdk_methods": [],
+      "cli_aliases": [],
+      "parameters": [
+        {
+          "name": "project_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Project Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "installation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Installation Id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "method",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "title": "Method",
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Successful Response",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginUiImageAnalysisResponse"
+              }
+            }
+          }
+        },
+        "422": {
+          "description": "Validation Error",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HTTPValidationError"
+              }
+            }
+          }
+        }
+      },
+      "reason": "not-implemented",
+      "request_body": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PluginUiImageAnalysisRequest"
             }
           }
         }

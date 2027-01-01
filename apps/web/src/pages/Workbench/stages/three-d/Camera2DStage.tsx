@@ -54,6 +54,7 @@ import {
 } from "../../shell/workbenchDisplayControls.helpers";
 import { useFocusSelectionBehavior } from "../../state/objectColorModeStore";
 import { useWorkbenchConfig } from "../../state/useWorkbenchConfig";
+import { useMediaEnhanceParams } from "../../stage/shared/mediaImageEnhancer";
 import {
   creationAttributeDefaults,
   manualDrawingPayload,
@@ -384,6 +385,7 @@ function Camera2DStageImpl({
     lockedFields,
     setFields: onWorkbenchConfigChange,
   } = useWorkbenchConfig(projectRenderingConfig);
+  const mediaEnhance = useMediaEnhanceParams(workbenchConfig.image.cssImageFilter);
   const focusSelectionEnabled = workbenchConfig.common.focusSelectionEnabled;
   const focusSelectionBehavior = useFocusSelectionBehavior();
   const calibrated = Boolean(camera.calibration);
@@ -1872,6 +1874,7 @@ function Camera2DStageImpl({
       <div ref={stageHostRef} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <ImageStage
           gpuDomain="3d-multimodal"
+          mediaEnhance={mediaEnhance}
           camera3dProjectionInput={camera3dProjectionInput}
           onCamera3DProjectionBackendChange={setCamera3dGpuBackend}
           fileUrl={cameraImage.url ?? null}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from contextlib import asynccontextmanager
 
@@ -13,6 +14,7 @@ from yoao.contracts.inference import backend_control_client
 from yoao.contracts.inference.backend_control import (
     BACKEND_CONTROL_PROTOCOL,
     BackendControlReply,
+    BackendControlRequest,
     BackendRequestOnlyEndpoint,
     BackendRequestOnlyProbeRequest,
     backend_control_reply_bytes,
@@ -24,6 +26,10 @@ from yoao.contracts.inference.backend_control_client import (
     BackendControlHttpClient,
     BackendControlUnavailable,
     backend_control_transport_pool,
+)
+from yoao.contracts.inference.backend_endpoint import (
+    BackendEndpointBinding,
+    make_backend_endpoint_subject,
 )
 
 
@@ -47,6 +53,57 @@ def test_control_request_json_preserves_uuid_and_endpoint_array():
     assert decoded == request
     assert isinstance(decoded.request_id, uuid.UUID)
     assert isinstance(decoded.endpoints, tuple)
+
+
+@pytest.mark.parametrize(
+    "defect", ["read_subject", "wrong_scope", "unbound", "variants"]
+)
+def test_image_analysis_requires_bound_execution_and_exact_selection(defect):
+    request_id = uuid.uuid4()
+    registry_id = uuid.uuid4()
+    binding = BackendEndpointBinding(
+        kind="scope",
+        scope_id=uuid.uuid4(),
+        control_id=None,
+        attempt_id=request_id,
+        capability="c" * 64,
+    )
+    subject = make_backend_endpoint_subject(
+        registry_id,
+        request_id=request_id,
+        purpose="execution",
+        binding=binding,
+        subject="v1.AAAA",
+    )
+    request = BackendControlRequest(
+        kind="registered",
+        schema=BACKEND_CONTROL_PROTOCOL,
+        operation="plugin_image_analysis",
+        request_id=request_id,
+        registry_id=registry_id,
+        endpoint_subject=subject,
+        binding=binding,
+        body={
+            "method": "analyze",
+            "panel_id": "inspector",
+            "expected_revision": 1,
+            "timeout_ms": 15000,
+            "model_variants": {"size": "base"},
+            "payload": {"model_id": "classifier"},
+        },
+    )
+    wire = request.model_dump(mode="json", by_alias=True)
+    if defect == "read_subject":
+        wire["endpoint_subject"].update(purpose="backend_read", authority=None)
+        wire["binding"] = None
+    elif defect == "wrong_scope":
+        wire["binding"]["scope_id"] = str(uuid.uuid4())
+    elif defect == "unbound":
+        wire["binding"] = None
+    else:
+        wire["body"]["model_variants"]["size"] = 1
+    with pytest.raises(ValueError, match="invalid backend control request"):
+        decode_backend_control_request(json.dumps(wire))
 
 
 def test_control_reply_json_preserves_request_binding_and_observation_array():

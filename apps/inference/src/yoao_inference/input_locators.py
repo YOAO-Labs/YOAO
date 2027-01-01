@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 HostClass = Literal["loopback", "link_local", "unspecified", "container", "addressable"]
 
 CHANNEL_PATH_PREFIX = "/inference-inputs/"
+_CHANNEL_GRANT_PATH = re.compile(CHANNEL_PATH_PREFIX + r"[A-Za-z0-9_-]{16,128}")
 _INLINE_IMAGE_DATA_RE = re.compile(
     r"^data:image/[a-z0-9.+-]{1,32};base64,[A-Za-z0-9+/=]+$"
 )
@@ -120,8 +121,13 @@ def check_remote_locator(
     if (
         allow_channel
         and host_class == "loopback"
-        and parts.path.startswith(CHANNEL_PATH_PREFIX)
+        and parts.scheme == "http"
+        and port
+        and parts.username is None
+        and parts.password is None
+        and _CHANNEL_GRANT_PATH.fullmatch(parts.path)
         and not parts.query
+        and not parts.fragment
         and (channel_port is None or port == channel_port)
     ):
         return value

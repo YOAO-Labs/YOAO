@@ -15,10 +15,13 @@ from app.deps import (
     get_current_principal,
     get_current_user,
     get_db,
+    get_prediction_input_session_factory,
     project_access_for_path,
     request_identity_gateway,
 )
 from app.schemas.plugin_ui import (
+    PluginUiImageAnalysisRequest,
+    PluginUiImageAnalysisResponse,
     PluginUiPanelsResponse,
     PluginUiProposalInvokeRequest,
     PluginUiProposalInvokeResponse,
@@ -32,6 +35,7 @@ from app.services.identity_contracts import IdentityActorFacts
 from app.services.identity_gateway import IdentityGateway
 from app.services.project_access import get_workspace_project
 from app.services.managed_plugin_panels import require_managed_panels
+from app.services.plugin_image_analysis import invoke_project_plugin_image_analysis
 from app.services.plugin_proposal_service import invoke_project_plugin_ui_proposal
 from app.services.plugin_rpc_proxy import (
     _load_rpc_installation_state,
@@ -128,6 +132,36 @@ async def post_project_plugin_ui_proposal(
         request=request,
         actor=current_user,
         raw_body_len=raw_body_len,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}",
+    response_model=PluginUiImageAnalysisResponse,
+    response_model_exclude_none=True,
+    summary="Invoke a user-initiated read-only image analysis method returning a bounded 2D heatmap",
+)
+async def post_project_plugin_image_analysis(
+    project_id: uuid.UUID,
+    installation_id: uuid.UUID,
+    method: str,
+    payload: PluginUiImageAnalysisRequest,
+    request: Request,
+    current_user: IdentityActorFacts = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    input_session_factory=Depends(get_prediction_input_session_factory),
+) -> PluginUiImageAnalysisResponse:
+    raw_body_len = len(await request.body())
+    return await invoke_project_plugin_image_analysis(
+        db,
+        project_id=project_id,
+        installation_id=installation_id,
+        method=method,
+        payload=payload,
+        request=request,
+        actor=current_user,
+        raw_body_len=raw_body_len,
+        input_session_factory=input_session_factory,
     )
 
 

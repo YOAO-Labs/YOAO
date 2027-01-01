@@ -27,10 +27,17 @@ from yoao.contracts.inference.plugin import (
     PluginInstallation,
     PluginInstallationResponse,
 )
+from yoao.contracts.inference.plugin_assets import (
+    plugin_asset_reason,
+    plugin_requires_asset_approval,
+    resolve_plugin_selection,
+)
+from yoao.contracts.inference.topology import RegistryPublicFacts
 from yoao.contracts.plugin.ui import (
     PLUGIN_UI_MAX_PAYLOAD_BYTES,
-    PLUGIN_UI_SANDBOX_BASE_CAPABILITIES,
     PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
+    PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES,
+    PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES,
     PLUGIN_UI_VIEW_PROTOCOL,
     PluginUiContext,
     PluginUiManifestV1,
@@ -93,6 +100,7 @@ from app.services.managed_plugin_panels import (
     require_managed_panels,
 )
 from app.services.ml_backend import MLBackendService
+from app.services.model_catalog import backend_reason, native_metadata
 from app.services.plugin_annotation_schema import plugin_label_schema
 from app.services.task_access import assert_task_visible
 
@@ -490,6 +498,100 @@ async def _load_rpc_installation_state(
     )
 
 
+@dataclass(frozen=True)
+class _ImageAnalysisSelection:
+    backend: RegistryPublicFacts
+    model_variants: dict[str, str]
+    approval_revision: int | None
+
+
+async def _image_analysis_selections(
+    db: AsyncSession,
+    installation: PluginInstallation,
+    model_ids: set[str],
+) -> dict[str, _ImageAnalysisSelection]:
+    """Resolve only the enabled installation itself, never a sibling in its pool."""
+    if not model_ids:
+        return {}
+    topology = InferenceTopologyData(db)
+    registry_id = installation.installation_id
+    pool = await topology.pool_for_registry(registry_id)
+    if pool is None:
+        return {}
+    members = await topology.pool_members(pool.id)
+    member = next((m for m in members if m.registry_id == registry_id), None)
+    if member is None or member.registry.id != registry_id:
+        return {}
+    backend = member.registry
+    code, _ = backend_reason(
+        backend,
+        pool,
+        member,
+        enabled=True,
+        member_count=sum(m.traffic_state == "active" for m in members),
+    )
+    if code is not None:
+        return {}
+    extra = backend.extra_params
+    plugin = extra["plugin"]
+    if (
+        plugin["installation_id"] != str(registry_id)
+        or plugin["revision"] != installation.revision
+    ):
+        return {}
+    caps = (backend.health_meta or {}).get("capabilities")
+    if not isinstance(caps, Mapping) or not isinstance(
+        caps.get("models"), (list, tuple)
+    ):
+        return {}
+    approval = (
+        await topology.get_plugin_asset_approval(registry_id)
+        if plugin_requires_asset_approval(extra)
+        else None
+    )
+    selections = {}
+    for declared in installation.manifest.models:
+        if (
+            declared.id not in model_ids
+            or "full_image" not in declared.supported_inputs
+        ):
+            continue
+        model_id, variants = resolve_plugin_selection(
+            backend.health_meta, {"model_id": declared.id}
+        )
+        if model_id != declared.id or any(
+            not isinstance(value, str) or not value for value in variants.values()
+        ):
+            continue
+        model = next(
+            m
+            for m in caps["models"]
+            if isinstance(m, Mapping) and m.get("id") == model_id
+        )
+        inputs = model.get("supported_inputs")
+        if (
+            model.get("task") != declared.task
+            or not isinstance(inputs, (list, tuple))
+            or "full_image" not in inputs
+            or plugin_asset_reason(extra, approval, model_id, variants) is not None
+        ):
+            continue
+        if backend.health_meta.get("model_metadata"):
+            classes = model.get("classes") or ()
+            if not isinstance(classes, (list, tuple)) or any(
+                not isinstance(c, Mapping) or not isinstance(c.get("name"), str)
+                for c in classes
+            ):
+                continue
+            metadata, _ = native_metadata(backend, model, variants)
+            if metadata.verification_status == "mismatch":
+                continue
+        selections[model_id] = _ImageAnalysisSelection(
+            backend, variants, approval["revision"] if approval is not None else None
+        )
+    return selections
+
+
 async def _load_authorized_installations_for_project(
     db: AsyncSession,
     project_id: uuid.UUID,
@@ -546,7 +648,7 @@ def _current_host_capabilities() -> PluginUiHostCapabilitiesOut:
         sandbox_web_enabled=bool(settings.plugin_sandbox_web_enabled),
         sandbox_desktop_enabled=bool(settings.plugin_sandbox_desktop_enabled),
         bridge_version=PLUGIN_UI_SANDBOX_BRIDGE_VERSION,
-        capabilities=list(PLUGIN_UI_SANDBOX_BASE_CAPABILITIES),
+        capabilities=list(PLUGIN_UI_SANDBOX_SUPPORTED_CAPABILITIES),
     )
 
 
@@ -572,8 +674,36 @@ async def list_project_plugin_ui_panels(
                     raise
                 continue
         method_map = {m.name: m for m in ui.rpc_methods}
+        selections = await _image_analysis_selections(
+            db,
+            inst,
+            {
+                model.model_id
+                for panel in ui.panels
+                if panel.image_analysis is not None
+                for model in panel.image_analysis.models
+            },
+        )
         for panel in ui.panels:
             ordered_method_names = [*panel.methods, *panel.proposal_methods]
+            analysis = panel.image_analysis
+            sandbox = _sandbox_meta_out(panel)
+            if analysis is not None:
+                models = [m for m in analysis.models if m.model_id in selections]
+                if models:
+                    if len(models) != len(analysis.models):
+                        analysis = analysis.model_copy(update={"models": models})
+                    ordered_method_names.append(analysis.method)
+                elif not ordered_method_names:
+                    continue
+                else:
+                    analysis = None
+                    sandbox.required_capabilities = [
+                        cap
+                        for cap in sandbox.required_capabilities
+                        if cap not in PLUGIN_UI_SANDBOX_IMAGE_ANALYSIS_CAPABILITIES
+                    ]
+                    sandbox.allowed_actions.remove("analyze_image")
             panel_methods = [
                 PluginUiMethodSummaryOut(
                     name=method_map[m_name].name,
@@ -582,6 +712,7 @@ async def list_project_plugin_ui_panels(
                     output_kind=method_map[m_name].output_kind,
                     view_protocol=method_map[m_name].view_protocol,
                     proposal_protocol=method_map[m_name].proposal_protocol,
+                    analysis_protocol=method_map[m_name].analysis_protocol,
                     timeout_ms=method_map[m_name].timeout_ms,
                     input_schema=dict(method_map[m_name].input_schema),
                 )
@@ -608,7 +739,8 @@ async def list_project_plugin_ui_panels(
                     proposal_methods=list(panel.proposal_methods),
                     initial_method=panel.initial_method,
                     rpc_methods=panel_methods,
-                    sandbox=_sandbox_meta_out(panel),
+                    sandbox=sandbox,
+                    image_analysis=analysis,
                 )
             )
 
@@ -1500,6 +1632,16 @@ async def run_candidate_ui_synthetic_trial(
     method_schemas = {m.name: m.input_schema for m in inst.manifest.ui.rpc_methods}
     panel_results: list[dict[str, Any]] = []
     for panel in inst.manifest.ui.panels:
+        if panel.initial_method is None and panel.image_analysis is not None:
+            panel_results.append(
+                {
+                    "panel_id": panel.id,
+                    "initial_method": None,
+                    "ok": True,
+                    "skipped": "image_analysis_user_initiated_only",
+                }
+            )
+            continue
         method_spec = method_map.get(panel.initial_method)
         if (
             method_spec is None

@@ -197,6 +197,7 @@ export function useWorkbenchImageSource(
   admittedTaskId?: string | null,
 ): {
   source: WorkbenchImageSource | null;
+  verifiedSha256: string | null;
   refresh: () => Promise<void>;
   retry: (() => Promise<void>) | undefined;
   contentBlockedReason?: string | null;
@@ -486,8 +487,17 @@ export function useWorkbenchImageSource(
       queryClient.invalidateQueries({ queryKey: ["tasks"] }),
     ]);
   }, [ownerKey, queryClient, queryKey, refetch, scope, summary, task]);
+  const verifiedSha256 =
+    source?.kind === "pyramid" && !source.clientFallbackUrl
+      ? /^sha256:([0-9a-f]{64})$/.exec(source.manifest.sourceFingerprint)?.[1]
+      : reference && verified.ready && (source?.kind === "single" || source?.kind === "pyramid")
+        ? task.content_sha256
+        : source?.kind === "single" && needsOriginal
+          ? original.sha256
+          : null;
   return {
     source,
+    verifiedSha256: verifiedSha256 ?? null,
     refresh,
     contentPending:
       pendingAdmission ||

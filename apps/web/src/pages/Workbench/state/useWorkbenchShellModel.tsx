@@ -725,6 +725,7 @@ export function useWorkbenchShellModel({
     reviewClaim,
     image: {
       source: workbenchImageSource,
+      verifiedSha256,
       contentPending: imageReadPending,
       retry: retryWorkbenchImagePyramid,
       contentBlockedReason,
@@ -3169,6 +3170,7 @@ export function useWorkbenchShellModel({
   );
 
   const activeMask = sam.candidates[sam.activeIdx];
+  const [displayedImageIdentity, setDisplayedImageIdentity] = useState<string | null>(null);
   const pluginBridge = useWorkbenchPluginBridge({
     nativeMask:
       activeMask?.type === "mask" &&
@@ -3181,6 +3183,10 @@ export function useWorkbenchShellModel({
     userId: meUserId,
     projectId,
     taskId,
+    displayedImageSha256:
+      !scenePlaybackActive && displayedImageIdentity === workbenchImageSource?.identity
+        ? verifiedSha256
+        : null,
     workspaceContext: pluginWorkspaceContext,
     frameIndex: isVideoTask ? s.videoFrameIndex : null,
     videoSegmentId: isVideoTask ? videoDomain.activeVideoSegmentId : null,
@@ -3441,6 +3447,9 @@ export function useWorkbenchShellModel({
     imageRasterMasksRetry: imageRasterMasks.retry,
     fileUrl,
     workbenchImageSource,
+    onDisplayedImageChange: pluginBridge.availablePanels.some((panel) => panel.image_analysis)
+      ? setDisplayedImageIdentity
+      : undefined,
     workbenchImagePreview,
     imageMediaKey,
     blurhash,

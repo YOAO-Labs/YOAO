@@ -516,6 +516,8 @@ def _request_operation(
             "interactive_predict": "predict_interactive",
             "pinned_tracker": "predict_interactive",
         }.get(request.operation)
+    if request.operation == "plugin_image_analysis":
+        return "predict_interactive"
     operation = request.operation
     return operation if operation in {"warmup", "reload", "unload"} else None
 

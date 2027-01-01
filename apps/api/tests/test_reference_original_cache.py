@@ -472,22 +472,40 @@ async def test_policy_downgrade_cannot_read_an_existing_cached_copy(
     assert len(w.bodies) == before
 
 
+@pytest.mark.parametrize("operation", ["predict_test", "plugin_image_analysis"])
 async def test_inference_qualification_can_capture_cache_without_source_mount(
-    referenced_cache,
+    referenced_cache, operation
 ):
     from starlette.requests import Request
+    from app.core import token_blacklist
+    from app.core.security import create_access_token
+    from app.deps import bearer_scheme, get_current_principal
+    from app.services.identity_gateway import IdentityGateway
     from app.services.reference_inference import ReferenceImageOperation
 
     w = referenced_cache
     await seed_cache(w)
     (w.content[0] / w.content[7].relative_path).unlink()
-    request = Request({"type": "http"})
+    token = create_access_token(subject=str(w.manager.id), role=w.manager.role)
+    request = Request(
+        {"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode())]}
+    )
     async with w.factory() as db:
-        owner = ReferenceImageOperation(db, w.task, w.manager, request, "predict_test")
+        await get_current_principal(
+            request, await bearer_scheme(request), db, IdentityGateway()
+        )
+        owner = ReferenceImageOperation(db, w.task, w.manager, request, operation)
         try:
             await owner.capture()
             assert owner.snapshot.sha256 == w.sha
             await owner.validate()
+            await token_blacklist.blacklist_token(
+                request.state.identity_principal.credential_id, 60, db=db
+            )
+            with pytest.raises(ContentError) as revoked:
+                await owner.validate()
+            assert revoked.value.code == "prediction_authority_revoked"
+            assert revoked.value.status == 403
         finally:
             await owner.close()
 

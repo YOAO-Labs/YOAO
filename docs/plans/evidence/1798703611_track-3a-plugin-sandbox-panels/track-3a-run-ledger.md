@@ -4,6 +4,35 @@
 
 **迁移合并。** 工作台插件、受管面板审批和 uv 启动回执合为一条迁移，`0008` 直接升级到 `0011`。隔离 PostgreSQL 16 验证空库、基线和 `0008` 升级；合并前后完整结构导出一致，原 `0011` 重开无变化，末段失败整笔回滚。普通运行账号可以调用面板函数，不能直接读取四张私表。临时 `0009`、`0010` 不会跳过剩余迁移，切换方式见[数据库迁移基线](../../../../apps/api/alembic/README.md)。
 
+<a id="a7"></a>
+
+## 2027-01-01 · A5 与 A7 共用人工复核环境
+
+**入口。** 保留原 `127.0.0.1:3101`、隔离数据库和对象存储。在现有账号下新建 P-3，重新签名安装并仅向该项目开放 Luma Map。没有重建筛选场景。下文回收的是先前独立的 A7 临时环境。
+
+- **原项目。** 浏览器实测 P-2 的 `anno` 标注 T-6 保留标题选择器，`qa` 审核 T-8 保留 Text Lens 与 Label Pivot 并排布局。
+- **热图。** P-3 标注 T-10 左亮、审核 T-9 右亮。两端打开面板均无分析请求，点击宿主按钮后各发一次请求并返回 200。画布上的热图方向与原图一致，原标注保持不变。项目授权前为 403；过期原图或修订为 409，未声明模型或面板为 403，非法目标为 422。
+- **刷新。** 实测两个标签页收到 Vite 热更新，API 路由文件变化触发重载，两个角色均可再次分析。此本机环境另有源码监听，Inference、worker 或共享协议变更在空闲时触发整组重启。一次 Inference 变更从触发到就绪约 33 秒，worker 和 Inference 进程均替换，端口、部署、项目及任务不变。每分钟自动健康检查已连续续期，超过原 90 秒有效期仍能发现面板。已安装的签名制品通过正式更新流程替换，不随宿主热更新。
+
+## 2027-01-01 · A7 复核修复与受管插件端到端验收
+
+**结论：** 独立于 A8 的受管 CPU 插件已跑通 Web 标注和审核。验收插件 Luma Map 计算图片亮度，不加载分类权重，不属于四个交付 demo。使用本地构建的 `yoao-sdk`、`yoao-plugin-sdk`、`@yoao/plugin-sdk`，未发布制品。
+
+- **真实安装与调度。** 在独立 PostgreSQL、对象存储、Redis、API、Inference 和部署执行器上签名预检、安装、启用并卸载 `yoao-plugin-luma-map`。预检展示原图接收告知，受管 `uv_venv` 安装修订为 `3`。`POST /api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/analyze` 经生产控制上下文调用插件的 `POST /plugin-image-analysis/analyze`，由作者 SDK 的 `analysis_handlers` 返回 `16 × 8` 亮度网格。安装与卸载回执均成功。
+- **实际操作。** 两张 `400 × 200` 镜像图分别为左亮、右亮，中央灰块相同，原有矩形框各一个。Chromium 中分别用标注员和审核员打开面板，分析请求均为零。插件将动作命名为「查看说明」，宿主仍显示「分析当前图片（发送给模型 frame-contrast）」。回车或点击各发一次请求，均返回 200，亮区及中心块与原图对应。切换色带、设为完全不透明、缩放到 209% 时，标注框与标签仍在热图之上；显式清除后，两端画布采样区域逐像素恢复，均未追加推理请求。
+- **授权和只读。** 项目未授权或撤权返回 403；过期图片摘要或安装修订返回 409；未声明模型、面板返回 403，非法目标返回 422。健康信息过期时发现列表为空，通过管理接口刷新健康状态后恢复。撤权后刷新，两端面板及热图消失。原标注内容不变，数据库仍为两条版本 1 的标注、零条预测；标注端撤销与重做保持禁用。
+- **本地回归。** API 103、Inference 42、平台 SDK 67、Python 作者 SDK 59、JS 作者 SDK 24、Web 82 项通过。覆盖解析前请求上限、完整等待超时、在途授权复核、精确模型权重、JWT 撤销、GPU 准入与结算、受控远端地址、二进制与数值网格、裁剪及留边、会话和预览隔离、视频上下文与迟到响应。宿主按钮适配窄面板后重跑 50 项相关 Web 用例通过。
+- **边界。** 未实测物理 GPU、跨机传输、打包桌面端和 Grad-CAM 权重。未将上述自动化结果计为这些场景的实测。A5 人工复核数据与入口保留。
+- **回收。** 新建项目引用了筛选夹具账号，常规逐项清理返回 `409 fixture_user_foreign_reference`。确认 A7 专属实例无其他使用方后，按独占实例流程退役进程、数据库、对象存储、匿名卷和临时检出。保留私有失败报告 `e2e-destroy.json` 和回收回执 `retired.log`；未删除 A5 数据。
+
+## 2027-01-01 · A7 只读图片分析与通用二维热图层
+
+**结论：** A7 的便携协议与能力协商（`yoao-image-analysis/v1`、`image.analyze_read_only`、`overlay.heatmap_2d`、`analyze_image`、桥版本 `1.1` 兼容 `1.0`）、一次安装原图接收告知、升级权限扩大检测、只读图片分析 API 网关（`POST /api/v1/projects/{project_id}/plugins/{installation_id}/image-analysis/{method}`）、受控媒体通道与 Inference 校验转发（`plugin_image_analysis`）、工作台通用二维热图层（`PluginHeatmapOverlay` + `pluginHeatmapRender`）及沙箱会话隔离与生命周期清理已全部落地并通过本地自动化测试；宿主不包含任何 Grad-CAM 专属模型或算法分支。尚未在真实浏览器/打包桌面端配合真实推理权重插件（A8）运行实机画布验收。
+
+- **契约与 SDK：** `packages/python-sdk` 201 passed（含 `test_plugin_image_analysis.py`、`test_openapi_contract.py`、`plugin_ui_manifest.schema.json` 与 `backend_control.schema.json` 同步、`_operation_catalog.generated.json` 一致性）；`third-party/Plugin-SDK/packages/js` 19 passed；`third-party/Plugin-SDK/packages/python` `yoao_plugin_sdk.image_analysis` 构建器验证通过。
+- **Inference 与 API：** `apps/inference` 6 passed（覆盖受控执行、回环地址阻断、跨任务结果拒绝、未声明模型/目标拒绝）；`apps/api` 4 passed（覆盖一次安装原图告知、标注与审核双模式只读执行、在途撤权 403、过期修订 409、超时 504、超限 413）。
+- **Web 工作台与桌面 CSP：** `apps/web` 5 个文件 41 passed（覆盖非方形 400×200 图片在拉伸、Letterbox 留边、Resize+CenterCrop 及联合裁剪+留边下的精确坐标对齐、全零响应、打开面板不自动发图、审核模式只读运行、调整显隐/色带/透明度 0 重推理、跨面板归属隔离、隐藏/换图/换任务/撤权即时清理与迟到结果丢弃、宿主按钮触发与增量上下文推送不重建 iframe）；`apps/desktop` 9 个文件 58 passed（核对 `plugin-sandbox.html`、`graphicsPolicy.ts` 与 `nginx.conf` 内联脚本/样式 SHA-256 CSP 哈希一致）。
+
 <a id="local-commits"></a>
 
 ## 2027-01-01 · 本地提交与制品核对
