@@ -38,6 +38,12 @@ HISTORICAL_PLUGIN_SDK_VERSIONS = frozenset(
     {"0.1.0", "0.2.0", "0.2.1", "0.3.0", "0.3.1", "0.4.0"}
 )
 
+PLATFORM_PUBLISHED_ENTRIES = frozenset({"src", "contracts", "MANIFEST.in", "LICENSE"})
+PLUGIN_PY_PUBLISHED_ENTRIES = frozenset(
+    {"src", "MANIFEST.in", "LICENSE", "README.md", "README.zh-CN.md"}
+)
+JS_ALWAYS_PUBLISHED_ENTRIES = frozenset({"LICENSE", "README.md"})
+
 JS_PUBLISHED_METADATA_KEYS = (
     "name",
     "version",
@@ -131,13 +137,17 @@ def ref_has_path(ref: str, path: str) -> bool:
     return result.returncode == 0
 
 
-def pyproject_metadata(ref: str, project_path: str) -> tuple[object, object, object]:
-    config = tomllib.loads(git("show", f"{ref}:{project_path}"))
+def published_pyproject_metadata(toml_text: str) -> tuple[object, object, object]:
+    config = tomllib.loads(toml_text)
     return (
         config["project"],
         config.get("build-system"),
         config.get("tool", {}).get("setuptools"),
     )
+
+
+def pyproject_metadata(ref: str, project_path: str) -> tuple[object, object, object]:
+    return published_pyproject_metadata(git("show", f"{ref}:{project_path}"))
 
 
 def js_manifest(ref: str) -> dict[str, object]:
@@ -151,7 +161,7 @@ def js_published_metadata(manifest: dict[str, object]) -> dict[str, object]:
     return {key: manifest[key] for key in JS_PUBLISHED_METADATA_KEYS if key in manifest}
 
 
-def _js_packaged_prefixes(manifest: dict[str, object]) -> list[str] | None:
+def js_packaged_prefixes(manifest: dict[str, object]) -> list[str] | None:
     files = manifest.get("files")
     if not isinstance(files, list) or not files:
         return None
@@ -173,11 +183,84 @@ def _js_packaged_prefixes(manifest: dict[str, object]) -> list[str] | None:
     return prefixes
 
 
+def _js_packaged_prefixes(manifest: dict[str, object]) -> list[str] | None:
+    return js_packaged_prefixes(manifest)
+
+
+def _assert_no_tree_symlinks(entries: dict[str, tuple[str, str]], label: str) -> None:
+    for name, (mode, _sha) in entries.items():
+        if mode == "120000":
+            raise ValueError(f"Unexpected symlink {name!r} in {label}")
+
+
+def platform_published_tree_fingerprint(
+    entries: dict[str, tuple[str, str]],
+    pyproject_text: str,
+) -> tuple[dict[str, tuple[str, str]], tuple[object, object, object]]:
+    _assert_no_tree_symlinks(entries, "platform package tree")
+    if (
+        entries.get("src", (None,))[0] != "040000"
+        or entries.get("contracts", (None,))[0] != "040000"
+        or entries.get("pyproject.toml", (None,))[0] != "100644"
+    ):
+        raise ValueError("Invalid platform package tree")
+    published = {
+        name: value
+        for name, value in entries.items()
+        if name in PLATFORM_PUBLISHED_ENTRIES
+    }
+    return published, published_pyproject_metadata(pyproject_text)
+
+
+def plugin_python_published_tree_fingerprint(
+    entries: dict[str, tuple[str, str]],
+    pyproject_text: str,
+) -> tuple[dict[str, tuple[str, str]], tuple[object, object, object]]:
+    _assert_no_tree_symlinks(entries, "plugin Python package tree")
+    if (
+        entries.get("src", (None,))[0] != "040000"
+        or entries.get("pyproject.toml", (None,))[0] != "100644"
+    ):
+        raise ValueError("Invalid plugin Python package tree")
+    published = {
+        name: value
+        for name, value in entries.items()
+        if name in PLUGIN_PY_PUBLISHED_ENTRIES
+    }
+    return published, published_pyproject_metadata(pyproject_text)
+
+
+def plugin_js_published_tree_fingerprint(
+    entries: dict[str, tuple[str, str]],
+    package_json_text: str,
+) -> tuple[dict[str, tuple[str, str]], dict[str, object]]:
+    _assert_no_tree_symlinks(entries, "npm package tree")
+    if (
+        entries.get("src", (None,))[0] != "040000"
+        or entries.get("package.json", (None,))[0] != "100644"
+    ):
+        raise ValueError("Invalid npm package tree")
+    manifest = json.loads(package_json_text)
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid npm package.json")
+    prefixes = js_packaged_prefixes(manifest)
+    if prefixes is None:
+        published = {
+            name: value for name, value in entries.items() if name != "package.json"
+        }
+    else:
+        allowed = JS_ALWAYS_PUBLISHED_ENTRIES | {
+            PurePosixPath(prefix).parts[0] for prefix in prefixes
+        }
+        published = {name: value for name, value in entries.items() if name in allowed}
+    return published, js_published_metadata(manifest)
+
+
 def _is_js_path_published(rel_path: str, manifest: dict[str, object]) -> bool:
-    prefixes = _js_packaged_prefixes(manifest)
+    prefixes = js_packaged_prefixes(manifest)
     if prefixes is None:
         return True
-    if rel_path in {"package.json", "LICENSE", "README.md"}:
+    if rel_path in JS_ALWAYS_PUBLISHED_ENTRIES or rel_path == "package.json":
         return True
     return any(
         rel_path == prefix or rel_path.startswith(f"{prefix}/") for prefix in prefixes
@@ -193,10 +276,7 @@ def platform_sdk_changed(base: str, target: str) -> bool:
         base,
         target,
         "--",
-        f"{PLATFORM_SDK}/src",
-        f"{PLATFORM_SDK}/contracts",
-        f"{PLATFORM_SDK}/MANIFEST.in",
-        f"{PLATFORM_SDK}/LICENSE",
+        *(f"{PLATFORM_SDK}/{entry}" for entry in sorted(PLATFORM_PUBLISHED_ENTRIES)),
         PLATFORM_PROJECT,
     )
     if paths == PLATFORM_PROJECT:
@@ -217,11 +297,7 @@ def plugin_python_changed(base: str, target: str) -> bool:
         base,
         target,
         "--",
-        f"{PLUGIN_PY_SDK}/src",
-        f"{PLUGIN_PY_SDK}/MANIFEST.in",
-        f"{PLUGIN_PY_SDK}/LICENSE",
-        f"{PLUGIN_PY_SDK}/README.md",
-        f"{PLUGIN_PY_SDK}/README.zh-CN.md",
+        *(f"{PLUGIN_PY_SDK}/{entry}" for entry in sorted(PLUGIN_PY_PUBLISHED_ENTRIES)),
         PLUGIN_PY_PROJECT,
     )
     if paths == PLUGIN_PY_PROJECT:

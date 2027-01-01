@@ -128,7 +128,23 @@ def test_freeze_binds_approved_defaults_separately_from_open_consumers(
         2,
     ]
     assert frozen["baselines"] == group.repos.bases
-    assert frozen["package_trees"] == group.trees
+    assert frozen["package_trees"] == {
+        "yoao-sdk": {
+            "repo": "YOAO-Labs/YOAO",
+            "path": "packages/python-sdk",
+            "sha": "a" * 40,
+        },
+        "yoao-plugin-sdk": {
+            "repo": "YOAO-Labs/Plugin-SDK",
+            "path": "packages/python",
+            "sha": "c" * 40,
+        },
+        "@yoao/plugin-sdk": {
+            "repo": "YOAO-Labs/Plugin-SDK",
+            "path": "packages/js",
+            "sha": "b" * 40,
+        },
+    }
     assert frozen["versions"] == frozen["inputs"]["versions"]
     assert frozen["integration_digest"] == integration.digest(frozen["inputs"])
     assert frozen["open_consumers"] == {
@@ -336,3 +352,62 @@ def test_superseded_during_evaluation_cannot_freeze(group, monkeypatch):
     monkeypatch.setattr(gate, "assess", supersede)
     with pytest.raises(ValueError, match="changed during"):
         handoff.freeze(10)
+
+
+@pytest.mark.parametrize(
+    "changed_dir",
+    ["python-sdk", "plugin-sdk-python", "plugin-sdk-js"],
+)
+def test_two_releases_in_yoao_preserve_all_three_trees_and_invalidate_on_any_change(
+    group, monkeypatch, changed_dir
+):
+    group.trees["YOAO"] = {
+        "python-sdk": "a" * 40,
+        "plugin-sdk-python": "c" * 40,
+        "plugin-sdk-js": "b" * 40,
+    }
+    monkeypatch.setattr(
+        handoff,
+        "releases",
+        lambda versions, baselines: registry.releases(
+            versions, baselines, monorepo=True
+        ),
+    )
+    frozen = handoff.freeze(10)
+    assert frozen["package_trees"] == {
+        "yoao-sdk": {
+            "repo": "YOAO-Labs/YOAO",
+            "path": "packages/python-sdk",
+            "sha": "a" * 40,
+        },
+        "yoao-plugin-sdk": {
+            "repo": "YOAO-Labs/YOAO",
+            "path": "packages/plugin-sdk-python",
+            "sha": "c" * 40,
+        },
+        "@yoao/plugin-sdk": {
+            "repo": "YOAO-Labs/YOAO",
+            "path": "packages/plugin-sdk-js",
+            "sha": "b" * 40,
+        },
+    }
+    monkeypatch.delenv("SDK_GATE_STATE_KEY")
+    handoff.verify(frozen)
+    group.trees["YOAO"][changed_dir] = "e" * 40
+    with pytest.raises(ValueError, match="Approved SDK handoff changed"):
+        handoff.verify(frozen)
+
+
+def test_duplicate_artifact_binding_cannot_silently_overwrite(group):
+    dup = registry.Release(
+        repo="YOAO-Labs/YOAO",
+        package="yoao-sdk",
+        version="1.0.0",
+        sha=group.repos.bases["YOAO"],
+        tag="sdk-v1.0.0",
+        artifacts=(("yoao-sdk", "packages/python-sdk"),),
+        target="pypi",
+        release_input="create_github_release",
+    )
+    with pytest.raises(ValueError, match="Duplicate SDK artifact tree binding"):
+        handoff.artifact_trees((dup, dup))

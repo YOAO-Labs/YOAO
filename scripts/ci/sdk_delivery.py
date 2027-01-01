@@ -55,6 +55,44 @@ def latest(index):
         page += 1
 
 
+def _verify_package_trees(trees, versions):
+    if not isinstance(trees, dict):
+        raise ValueError("Invalid SDK handoff package trees")
+    if trees.keys() == versions.keys():
+        for entry in trees.values():
+            if (
+                not isinstance(entry, dict)
+                or entry.keys() != {"repo", "path", "sha"}
+                or not isinstance(entry["repo"], str)
+                or not re.fullmatch(
+                    r"YOAO-Labs/[A-Za-z0-9][A-Za-z0-9_.-]*", entry["repo"]
+                )
+                or not isinstance(entry["path"], str)
+                or not re.fullmatch(
+                    r"packages/[A-Za-z0-9][A-Za-z0-9_.-]*", entry["path"]
+                )
+                or not isinstance(entry["sha"], str)
+                or not re.fullmatch(r"[0-9a-f]{40}", entry["sha"])
+            ):
+                raise ValueError("Invalid SDK handoff package trees")
+        return
+    if trees.keys() == {"YOAO", "Plugin-SDK"}:
+        expected = {"YOAO": {"python-sdk"}, "Plugin-SDK": {"python", "js"}}
+        for repo, dirs in expected.items():
+            entry = trees[repo]
+            if (
+                not isinstance(entry, dict)
+                or entry.keys() != dirs
+                or any(
+                    not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
+                    for sha in entry.values()
+                )
+            ):
+                raise ValueError("Invalid SDK handoff package trees")
+        return
+    raise ValueError("Invalid SDK handoff package trees")
+
+
 def receive(state, run):
     inputs = state["inputs"]
     root = inputs["root"]
@@ -99,6 +137,8 @@ def receive(state, run):
         versions=versions,
         baselines=baselines(inputs),
     )
+    if "package_trees" in handoff:
+        _verify_package_trees(handoff["package_trees"], versions)
     hashes = receipt["hashes"]
     if hashes.keys() != versions.keys() or any(
         not re.fullmatch("[0-9a-f]{64}", h) for h in hashes.values()

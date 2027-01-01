@@ -391,3 +391,121 @@ def test_new_generation_keeps_delivery_but_not_previous_public_proof(flow):
     new = gate.registration(flow.state, updated, {})
     assert new["delivery"] == flow.state["delivery"] and "regression" not in new
     assert new["run"] is None and new["generation"] == 2
+
+
+@pytest.mark.parametrize(
+    "trees,valid",
+    [
+        (
+            {
+                "YOAO": {"python-sdk": "a" * 40},
+                "Plugin-SDK": {"python": "b" * 40, "js": "c" * 40},
+            },
+            True,
+        ),
+        (
+            {
+                "yoao-sdk": {
+                    "repo": "YOAO-Labs/YOAO",
+                    "path": "packages/python-sdk",
+                    "sha": "a" * 40,
+                },
+                "yoao-plugin-sdk": {
+                    "repo": "YOAO-Labs/Plugin-SDK",
+                    "path": "packages/python",
+                    "sha": "b" * 40,
+                },
+                "@yoao/plugin-sdk": {
+                    "repo": "YOAO-Labs/Plugin-SDK",
+                    "path": "packages/js",
+                    "sha": "c" * 40,
+                },
+            },
+            True,
+        ),
+        (
+            {
+                "yoao-sdk": {
+                    "repo": "YOAO-Labs/YOAO",
+                    "path": "packages/python-sdk",
+                    "sha": "a" * 40,
+                },
+                "yoao-plugin-sdk": {
+                    "repo": "YOAO-Labs/YOAO",
+                    "path": "packages/plugin-sdk-python",
+                    "sha": "b" * 40,
+                },
+                "@yoao/plugin-sdk": {
+                    "repo": "YOAO-Labs/YOAO",
+                    "path": "packages/plugin-sdk-js",
+                    "sha": "c" * 40,
+                },
+            },
+            True,
+        ),
+        (
+            {"YOAO": {"plugin-sdk-python": "b" * 40, "plugin-sdk-js": "c" * 40}},
+            False,
+        ),
+        (
+            {
+                "yoao-sdk": {
+                    "repo": "YOAO-Labs/YOAO",
+                    "path": "packages/python-sdk",
+                    "sha": "a" * 40,
+                },
+                "yoao-plugin-sdk": {
+                    "repo": "YOAO-Labs/YOAO",
+                    "path": "packages/plugin-sdk-python",
+                    "sha": "b" * 40,
+                },
+            },
+            False,
+        ),
+    ],
+)
+def test_receive_validates_artifact_and_legacy_package_trees(
+    flow, monkeypatch, trees, valid
+):
+    state = flow.state
+    repo = {"id": 10, "full_name": store.ROOT}
+    run = {
+        "id": 91,
+        "run_attempt": 1,
+        "display_title": "SDK refresh for 10",
+        "head_sha": flow.inputs["coordinator_sha"],
+        "head_branch": "dev",
+        "repository": repo,
+        "head_repository": repo,
+        "status": "completed",
+        "conclusion": "success",
+        "event": "workflow_dispatch",
+        "path": release.ROLLOUT,
+    }
+    handoff = {
+        **{key: state[key] for key in ("run", "attempt", "inputs", "generation")},
+        "root": 10,
+        "mode": "refresh",
+        "baselines": release.baselines(flow.inputs),
+        "versions": flow.inputs["versions"],
+        "package_trees": trees,
+        "candidate": {"id": 3, "digest": "sha256:" + "b" * 64},
+    }
+    receipt = {
+        "handoff": handoff,
+        "hashes": flow.hashes,
+        "updates": deepcopy(state["delivery"]["updates"]),
+    }
+    monkeypatch.setattr(release, "_verify_actions", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        release,
+        "_artifacts",
+        lambda *a, **kw: {"sdk-delivery-1": {"digest": "sha256:" + "1" * 64}},
+    )
+    monkeypatch.setattr(release, "_read", lambda *a: receipt)
+    monkeypatch.setattr(release, "github", lambda path: run)
+    if valid:
+        assert release.receive(state, run)["run"] == 91
+    else:
+        with pytest.raises(ValueError, match="package trees"):
+            release.receive(state, run)
