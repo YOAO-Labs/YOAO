@@ -382,3 +382,29 @@ test("CLI handles cross-domain git mv, dev push, manual pr, and unresolvable bas
   assert.equal(zeroPush.status, 0, zeroPush.stderr);
   assert.equal(JSON.parse(readFileSync(zeroPushPath, "utf8")).mode, "broad-pr");
 });
+
+test("any SDK change selects monorepo Plugin SDK matrix across Python 3.10-3.12 and JS", () => {
+  for (const changed of [
+    "packages/python-sdk/src/yoao/client.py",
+    "packages/plugin-sdk-python/src/yoao_plugin_sdk/manifest.py",
+    "packages/plugin-sdk-js/src/manifest.mjs",
+  ]) {
+    const plan = planCi({
+      eventName: "pull_request",
+      tier: "pr",
+      paths: [changed],
+    });
+    assert.equal(plan.jobs.plugin_sdk_pytest, true, changed);
+    assert.deepEqual(plan.expected_receipts.plugin_sdk_pythons, ["3.10", "3.11", "3.12"], changed);
+    assert.equal(plan.expected_receipts.plugin_sdk_js, true, changed);
+    assert.deepEqual(
+      plan.matrices.plugin_sdk.include,
+      [
+        { python: "3.10", run_js: false },
+        { python: "3.11", run_js: false },
+        { python: "3.12", run_js: true },
+      ],
+      changed,
+    );
+  }
+});

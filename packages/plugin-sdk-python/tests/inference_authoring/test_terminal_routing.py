@@ -1,0 +1,122 @@
+"""Real app-level terminal admission behavior with a bound routing controller."""
+
+import base64
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from yoao.contracts.protocol_v2.routing import (
+    ROUTE_CONTROL_PATH,
+    ROUTE_CONTROL_PROTOCOL,
+)
+
+from yoao_plugin_sdk.inference.authoring import DetectionConfig, create_detection_app
+from .test_detection_app import Provider, TOKEN
+
+
+def bind_route(client, registry, token):
+    command = {
+        "schema": ROUTE_CONTROL_PROTOCOL,
+        "command_id": str(uuid4()),
+        "registry_id": registry,
+        "authority_epoch": str(uuid4()),
+        "retired_epoch": None,
+        "challenge": "a" * 64,
+        "action": "drain",
+        "signing_key": None,
+    }
+    headers = {"Authorization": "Bearer " + token}
+    response = client.post(ROUTE_CONTROL_PATH, headers=headers, json=command)
+    assert response.status_code == 200
+    assert response.json()["phase"] == "drained"
+    command["action"] = "bind"
+    command["signing_key"] = base64.urlsafe_b64encode(b"r" * 32).decode().rstrip("=")
+    response = client.post(ROUTE_CONTROL_PATH, headers=headers, json=command)
+    assert response.status_code == 200
+    assert response.json()["phase"] == "bound"
+
+
+def test_cpu_terminal_path_bypasses_only_routing_not_bearer(tmp_path, monkeypatch):
+    token_file = tmp_path / "token"
+    token_file.write_text(TOKEN, encoding="utf-8")
+    monkeypatch.setenv("YOAO_PLUGIN_TOKEN_FILE", str(token_file))
+    registry = str(uuid4())
+    monkeypatch.setenv("ROUTE_REGISTRY_ID", registry)
+    config = DetectionConfig(
+        device="cpu",
+        catalog={"t": {}},
+        default_model="t",
+        expected_registry_id=registry,
+    )
+    with TestClient(create_detection_app(Provider(), config)) as client:
+        bind_route(client, registry, TOKEN)
+        legacy_control = client.post(
+            "/v1/aap-routing/control",
+            headers={"Authorization": "Bearer " + TOKEN},
+            json={},
+        )
+        assert legacy_control.status_code in (401, 503)
+        legacy_status = client.get(
+            "/v1/aap-routing/status",
+            headers={"Authorization": "Bearer " + TOKEN},
+        )
+        assert legacy_status.status_code in (401, 503)
+        boot = client.get("/health").json()["residency"]["boot_id"]
+        body = {"registry_id": registry, "boot_id": boot, "operation_id": "stop"}
+        wrong = client.post(
+            "/lifecycle/terminal-drain",
+            headers={"Authorization": "Bearer " + "z" * 32},
+            json=body,
+        )
+        assert wrong.status_code in (401, 403)
+        near = client.post(
+            "/lifecycle/terminal-drain-extra",
+            headers={"Authorization": "Bearer " + TOKEN},
+            json=body,
+        )
+        assert near.status_code in (401, 503)
+        stopped = client.post(
+            "/lifecycle/terminal-drain",
+            headers={"Authorization": "Bearer " + TOKEN},
+            json=body,
+        )
+        assert stopped.status_code == 200
+        assert stopped.json()["unloaded"] is True
+        assert stopped.json()["registry_id"] == registry
+
+
+def test_gpu_terminal_path_requires_bearer_and_gpu_signature_with_routing_bound(
+    tmp_path, monkeypatch
+):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    token_file = tmp_path / "token"
+    token_file.write_text(TOKEN, encoding="utf-8")
+    monkeypatch.setenv("YOAO_PLUGIN_TOKEN_FILE", str(token_file))
+    registry = str(uuid4())
+    monkeypatch.setenv("ROUTE_REGISTRY_ID", registry)
+    key = Ed25519PrivateKey.generate()
+    config = DetectionConfig(
+        device="cuda:0",
+        physical_gpu_uuid="GPU-123",
+        catalog={"t": {}},
+        default_model="t",
+        expected_registry_id=registry,
+        expected_gpu_resource_id="local/GPU-123",
+        verify_keyring={"local": key.public_key()},
+    )
+    with TestClient(create_detection_app(Provider(), config)) as client:
+        bind_route(client, registry, TOKEN)
+        path = "/lifecycle/terminal-drain-signed"
+        body = {"generation": "1"}
+        wrong = client.post(
+            path, headers={"Authorization": "Bearer " + "z" * 32}, json=body
+        )
+        assert wrong.status_code in (401, 403)
+        unsigned = client.post(
+            path, headers={"Authorization": "Bearer " + TOKEN}, json=body
+        )
+        assert 400 <= unsigned.status_code < 500 and unsigned.status_code != 404
+        near = client.post(
+            path + "-extra", headers={"Authorization": "Bearer " + TOKEN}, json=body
+        )
+        assert near.status_code in (401, 503)

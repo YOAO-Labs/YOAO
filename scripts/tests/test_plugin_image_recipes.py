@@ -379,3 +379,49 @@ def test_wheel_retries_only_frontend_build_dependencies(
         with pytest.raises(RuntimeError, match="backend failed"):
             plugin_image_recipes._build_wheel(tmp_path, tmp_path, None)
         assert attempts == ["https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"]
+
+
+def test_stage_rapidocr_managed_context_accepts_local_monorepo_sdk_sources(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source_dir = tmp_path / "rapidocr"
+    sdk_dir = tmp_path / "python-sdk"
+    plugin_sdk_dir = tmp_path / "plugin-sdk-python"
+    for directory in (source_dir, sdk_dir, plugin_sdk_dir):
+        directory.mkdir()
+    _write_fake_catalog(source_dir)
+    (source_dir / "download_models.py").write_text(
+        f'MANIFEST = [("v5", "det", "https://example.test/det.onnx", "{"a" * 64}")]\n',
+        encoding="utf-8",
+    )
+    (source_dir / "pretrained_manifest.py").write_text(
+        f'_COVERED = {{"{"a" * 64}"}}\n_NOTICE = "https://example.test/notice"\n',
+        encoding="utf-8",
+    )
+    (source_dir / "requirements-cpu.txt").write_text(
+        f"--require-hashes\nonnxruntime==1.22.0 --hash=sha256:{'b' * 64}\n",
+        encoding="utf-8",
+    )
+
+    def fake_build(src: Path, out_dir: Path, _log=None):
+        names = {
+            sdk_dir: "yoao_sdk-0.23.2-py3-none-any.whl",
+            plugin_sdk_dir: "yoao_plugin_sdk-0.5.0-py3-none-any.whl",
+            source_dir: "yoao_rapidocr_plugin-0.1.0-py3-none-any.whl",
+        }
+        (out_dir / names[src]).write_bytes(b"whl")
+
+    monkeypatch.setattr(plugin_image_recipes, "_build_wheel", fake_build)
+    staging_dir = tmp_path / "staging"
+    _, dockerfile_path, _, _ = plugin_image_recipes.stage_rapidocr_managed_context(
+        source_dir,
+        staging_dir,
+        device="cpu",
+        sdk_source_dir=sdk_dir,
+        plugin_sdk_source_dir=plugin_sdk_dir,
+    )
+    dockerfile = dockerfile_path.read_text(encoding="utf-8")
+    assert "yoao-sdk[protocol]" not in dockerfile
+    assert "yoao-plugin-sdk[inference-runtime]" not in dockerfile
+    assert (staging_dir / "wheels/yoao_sdk-0.23.2-py3-none-any.whl").is_file()
+    assert (staging_dir / "wheels/yoao_plugin_sdk-0.5.0-py3-none-any.whl").is_file()

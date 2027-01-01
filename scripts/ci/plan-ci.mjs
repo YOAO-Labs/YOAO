@@ -184,6 +184,18 @@ function buildMlCpuMatrix(registry, selectedIds) {
   return { include: all.filter(({ suite }) => selectedIds.has(suite)) };
 }
 
+function buildPluginSdkMatrix(registry, enabled) {
+  if (!enabled) return { include: [] };
+  const versions = registry.plugin_sdk_python_versions || ["3.10", "3.11", "3.12"];
+  const jsPython = versions.at(-1);
+  return {
+    include: versions.map((python) => ({
+      python,
+      run_js: python === jsPython,
+    })),
+  };
+}
+
 export function planCi({
   eventName,
   tier = "pr",
@@ -215,6 +227,7 @@ export function planCi({
     const e2e = selectTieredE2E(normalizedPaths, { full: true });
     const ownerMatrix = buildOwnerMatrix(registry, null);
     const mlCpuMatrix = buildMlCpuMatrix(registry, null);
+    const pluginSdkMatrix = buildPluginSdkMatrix(registry, true);
     const pytestMatrix = buildPytestMatrix(4);
     const vitestMatrix = { shard: [1, 2, 3] };
     return {
@@ -248,6 +261,7 @@ export function planCi({
         worktree_tests: true,
         examples_pytest: true,
         python_sdk_pytest: true,
+        plugin_sdk_pytest: true,
         storage_agent_tests: true,
         training_executor_tests: true,
         owner_contract_tests: ownerMatrix.include.length > 0,
@@ -261,6 +275,7 @@ export function planCi({
         pytest: pytestMatrix,
         owner: ownerMatrix,
         ml_cpu: mlCpuMatrix,
+        plugin_sdk: pluginSdkMatrix,
         e2e: e2e.matrix,
       },
       e2e_required: e2e.required,
@@ -269,6 +284,8 @@ export function planCi({
         vitest_shards: [1, 2, 3],
         pytest_shards: [0, 1, 2, 3],
         pytest_changed_tests: [],
+        plugin_sdk_pythons: pluginSdkMatrix.include.map(({ python }) => python),
+        plugin_sdk_js: true,
         e2e_suites: e2e.required.suites.map(({ suite }) => suite),
       },
     };
@@ -295,6 +312,7 @@ export function planCi({
   let needsWorktree = false;
   let needsExamples = false;
   let needsSdk = false;
+  let needsPluginSdk = false;
   let needsStorageAgent = false;
   let needsTrainingExecutor = false;
   let needsSmoke = false;
@@ -342,6 +360,7 @@ export function planCi({
       needsTui = true;
       needsVitest = true;
       needsSdk = true;
+      needsPluginSdk = true;
       highRiskWarnings.add(`Contract snapshot changed (${path}).`);
       continue;
     }
@@ -362,6 +381,18 @@ export function planCi({
       needsLint = true;
       needsFullLint = true;
       needsSdk = true;
+      needsPluginSdk = true;
+      continue;
+    }
+
+    if (
+      path.startsWith("packages/plugin-sdk-python/") ||
+      path.startsWith("packages/plugin-sdk-js/")
+    ) {
+      domains.add("plugin-sdk");
+      needsLint = true;
+      needsFullLint = true;
+      needsPluginSdk = true;
       continue;
     }
 
@@ -601,6 +632,7 @@ export function planCi({
     needsWorktree = true;
     needsExamples = true;
     needsSdk = true;
+    needsPluginSdk = true;
     needsStorageAgent = true;
     needsTrainingExecutor = true;
     needsSmoke = true;
@@ -648,6 +680,7 @@ export function planCi({
 
   const ownerMatrix = buildOwnerMatrix(registry, allOwners ? null : selectedOwners);
   const mlCpuMatrix = buildMlCpuMatrix(registry, allMlCpu ? null : selectedMlCpu);
+  const pluginSdkMatrix = buildPluginSdkMatrix(registry, needsPluginSdk);
   const pytestMatrix = needsPytest ? buildPytestMatrix(3) : { include: [] };
   const vitestMatrix = needsVitest ? { shard: [1, 2, 3] } : { shard: [] };
   const mode = broadPr ? "broad-pr" : docsOnly ? "docs-only" : "selective";
@@ -689,6 +722,7 @@ export function planCi({
       worktree_tests: needsWorktree,
       examples_pytest: needsExamples,
       python_sdk_pytest: needsSdk,
+      plugin_sdk_pytest: needsPluginSdk,
       storage_agent_tests: needsStorageAgent,
       training_executor_tests: needsTrainingExecutor,
       owner_contract_tests: ownerMatrix.include.length > 0,
@@ -702,6 +736,7 @@ export function planCi({
       pytest: pytestMatrix,
       owner: ownerMatrix,
       ml_cpu: mlCpuMatrix,
+      plugin_sdk: pluginSdkMatrix,
       e2e: e2e.matrix,
     },
     e2e_required: e2e.required,
@@ -710,6 +745,8 @@ export function planCi({
       vitest_shards: needsVitest ? [1, 2, 3] : [],
       pytest_shards: needsPytest ? [0, 1, 2] : [],
       pytest_changed_tests: changedApiList,
+      plugin_sdk_pythons: pluginSdkMatrix.include.map(({ python }) => python),
+      plugin_sdk_js: needsPluginSdk,
       e2e_suites: e2e.required.suites.map(({ suite }) => suite),
     },
   };
@@ -809,6 +846,7 @@ export function formatGithubOutputs(plan, planPath) {
     ["run-worktree-tests", String(j.worktree_tests)],
     ["run-examples-pytest", String(j.examples_pytest)],
     ["run-python-sdk-pytest", String(j.python_sdk_pytest)],
+    ["run-plugin-sdk-pytest", String(j.plugin_sdk_pytest)],
     ["run-storage-agent-tests", String(j.storage_agent_tests)],
     ["run-training-executor-tests", String(j.training_executor_tests)],
     ["run-owner-contract-tests", String(j.owner_contract_tests)],
@@ -820,6 +858,7 @@ export function formatGithubOutputs(plan, planPath) {
     ["pytest-matrix", JSON.stringify(plan.matrices.pytest)],
     ["owner-matrix", JSON.stringify(plan.matrices.owner)],
     ["ml-cpu-matrix", JSON.stringify(plan.matrices.ml_cpu)],
+    ["plugin-sdk-matrix", JSON.stringify(plan.matrices.plugin_sdk)],
     ["e2e-matrix", JSON.stringify(plan.matrices.e2e)],
     ["e2e-required", JSON.stringify(plan.e2e_required)],
   ];

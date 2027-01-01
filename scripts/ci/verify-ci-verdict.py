@@ -24,6 +24,7 @@ JOB_KEY_MAP: dict[str, str] = {
     "worktree_tests": "worktree-tests",
     "examples_pytest": "examples-pytest",
     "python_sdk_pytest": "python-sdk-pytest",
+    "plugin_sdk_pytest": "plugin-sdk-pytest",
     "storage_agent_tests": "storage-agent-tests",
     "training_executor_tests": "training-executor-tests",
     "owner_contract_tests": "owner-contract-tests",
@@ -356,6 +357,172 @@ def _verify_e2e_receipts(
     return problems, {"classification": classification, "suites": suite_states}
 
 
+def _expected_monorepo_sdk_versions(repo_root: Path | None) -> dict[str, str]:
+    if repo_root is None:
+        return {}
+    import ast
+
+    def _read_py_version(rel: str) -> str:
+        path = repo_root / rel
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "__version__"
+                for target in node.targets
+            ):
+                if isinstance(node.value, ast.Constant) and isinstance(
+                    node.value.value, str
+                ):
+                    return node.value.value
+        raise ValueError(f"missing literal __version__ in {rel}")
+
+    versions: dict[str, str] = {}
+    if (repo_root / "packages/python-sdk/src/yoao/_version.py").is_file():
+        versions["yoao-sdk"] = _read_py_version(
+            "packages/python-sdk/src/yoao/_version.py"
+        )
+    if (
+        repo_root / "packages/plugin-sdk-python/src/yoao_plugin_sdk/_version.py"
+    ).is_file():
+        versions["yoao-plugin-sdk"] = _read_py_version(
+            "packages/plugin-sdk-python/src/yoao_plugin_sdk/_version.py"
+        )
+    js_pkg = repo_root / "packages/plugin-sdk-js/package.json"
+    if js_pkg.is_file():
+        data = json.loads(js_pkg.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("version"), str):
+            versions["@yoao/plugin-sdk"] = data["version"]
+    return versions
+
+
+def _find_plugin_sdk_receipt(
+    plugin_sdk_dir: Path | None, python_ver: str
+) -> Path | None:
+    if plugin_sdk_dir is None or not plugin_sdk_dir.exists():
+        return None
+    candidates = [
+        plugin_sdk_dir
+        / f"plugin-sdk-test-results-{python_ver}"
+        / "plugin-sdk-receipt.json",
+        plugin_sdk_dir / f"plugin-sdk-receipt-{python_ver}.json",
+        plugin_sdk_dir / python_ver / "plugin-sdk-receipt.json",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _verify_plugin_sdk_receipts(
+    expected_pythons: list[str],
+    expect_js: bool,
+    plugin_sdk_dir: Path | None,
+    expected_versions: dict[str, str] | None = None,
+) -> tuple[list[str], dict[str, Any]]:
+    problems: list[str] = []
+    stats: dict[str, Any] = {}
+    if not expected_pythons:
+        return ["plugin_sdk_pytest planned without expected Python matrix"], stats
+    js_verified = False
+    for py_ver in expected_pythons:
+        receipt_path = _find_plugin_sdk_receipt(plugin_sdk_dir, py_ver)
+        if receipt_path is None:
+            problems.append(f"missing Plugin SDK receipt for Python {py_ver}")
+            continue
+        try:
+            data = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            problems.append(f"unreadable Plugin SDK receipt for Python {py_ver}: {exc}")
+            continue
+        if not isinstance(data, dict):
+            problems.append(
+                f"Plugin SDK receipt for Python {py_ver} must be JSON object"
+            )
+            continue
+        if data.get("ok") is not True:
+            problems.append(
+                f"Plugin SDK receipt for Python {py_ver} did not report ok=true"
+            )
+        if str(data.get("python_version")) != str(py_ver):
+            problems.append(
+                f"Plugin SDK receipt Python mismatch: expected {py_ver}, got {data.get('python_version')!r}"
+            )
+        packages = data.get("packages")
+        if not isinstance(packages, dict):
+            problems.append(
+                f"Plugin SDK receipt for Python {py_ver} missing packages map"
+            )
+            packages = {}
+        for pkg_name in ("yoao-sdk", "yoao-plugin-sdk", "@yoao/plugin-sdk"):
+            pkg = packages.get(pkg_name)
+            if not isinstance(pkg, dict) or not isinstance(pkg.get("version"), str):
+                problems.append(
+                    f"Plugin SDK receipt for Python {py_ver} missing package metadata for {pkg_name}"
+                )
+                continue
+            if expected_versions and pkg_name in expected_versions:
+                if pkg["version"] != expected_versions[pkg_name]:
+                    problems.append(
+                        f"Plugin SDK receipt version mismatch for {pkg_name} on Python {py_ver}: "
+                        f"expected {expected_versions[pkg_name]!r}, got {pkg['version']!r}"
+                    )
+        suites = data.get("suites")
+        if not isinstance(suites, dict):
+            problems.append(
+                f"Plugin SDK receipt for Python {py_ver} missing suites map"
+            )
+            suites = {}
+        for suite_name in ("core", "mask", "inference"):
+            suite = suites.get(suite_name)
+            if not isinstance(suite, dict):
+                problems.append(
+                    f"Plugin SDK receipt for Python {py_ver} missing suite {suite_name}"
+                )
+                continue
+            passed = suite.get("passed", 0)
+            failed = suite.get("failed", 0)
+            errors = suite.get("errors", 0)
+            skipped = suite.get("skipped", 0)
+            if (
+                not isinstance(passed, int)
+                or passed <= 0
+                or failed != 0
+                or errors != 0
+                or skipped != 0
+            ):
+                problems.append(
+                    f"Plugin SDK Python {py_ver} suite {suite_name} invalid counts: "
+                    f"passed={passed}, failed={failed}, errors={errors}, skipped={skipped}"
+                )
+        js_suite = suites.get("javascript")
+        if isinstance(js_suite, dict) and js_suite.get("executed") is True:
+            passed = js_suite.get("passed", 0)
+            failed = js_suite.get("failed", 0)
+            skipped = js_suite.get("skipped", 0)
+            if (
+                isinstance(passed, int)
+                and passed > 0
+                and failed == 0
+                and skipped == 0
+                and js_suite.get("sandbox_bridge_tested") is True
+                and js_suite.get("cli_validate_tested") is True
+            ):
+                js_verified = True
+            else:
+                problems.append(
+                    f"Plugin SDK JS suite on Python {py_ver} failed or incomplete: {js_suite}"
+                )
+        stats[py_ver] = {
+            "packages": {
+                k: v.get("version") for k, v in packages.items() if isinstance(v, dict)
+            },
+            "suites": suites,
+        }
+    if expect_js and not js_verified:
+        problems.append("Plugin SDK JS tarball suite receipt missing or not executed")
+    return problems, stats
+
+
 def evaluate_verdict(
     *,
     plan: dict[str, Any],
@@ -365,6 +532,8 @@ def evaluate_verdict(
     vitest_dir: Path | None = None,
     pytest_dir: Path | None = None,
     e2e_status_dir: Path | None = None,
+    plugin_sdk_dir: Path | None = None,
+    expected_sdk_versions: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     problems: list[str] = []
     if not expected_receipt:
@@ -447,6 +616,16 @@ def evaluate_verdict(
         )
         problems.extend(p_problems)
 
+    plugin_sdk_stats: dict[str, Any] = {}
+    if planned_jobs.get("plugin_sdk_pytest") is True:
+        ps_problems, plugin_sdk_stats = _verify_plugin_sdk_receipts(
+            list(expected_receipts.get("plugin_sdk_pythons") or []),
+            bool(expected_receipts.get("plugin_sdk_js", True)),
+            plugin_sdk_dir,
+            expected_sdk_versions,
+        )
+        problems.extend(ps_problems)
+
     e2e_problems, e2e_stats = _verify_e2e_receipts(
         planned_jobs.get("e2e_suites") is True,
         plan.get("e2e_required") or {},
@@ -462,6 +641,7 @@ def evaluate_verdict(
         "jobs": job_rows,
         "vitest": vitest_stats,
         "pytest": pytest_stats,
+        "plugin_sdk": plugin_sdk_stats,
         "e2e": e2e_stats,
         "problems": problems,
     }
@@ -508,12 +688,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vitest-dir", type=Path, default=None)
     parser.add_argument("--pytest-dir", type=Path, default=None)
     parser.add_argument("--e2e-status-dir", type=Path, default=None)
+    parser.add_argument("--plugin-sdk-dir", type=Path, default=None)
+    parser.add_argument("--repo-root", type=Path, default=None)
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args(argv)
 
     try:
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
         jobs = json.loads(args.jobs.read_text(encoding="utf-8"))
+        expected_sdk_versions = _expected_monorepo_sdk_versions(args.repo_root)
     except (OSError, ValueError) as exc:
         print(f"CI Verdict FAIL: cannot load plan/jobs JSON: {exc}", file=sys.stderr)
         return 2
@@ -526,6 +709,8 @@ def main(argv: list[str] | None = None) -> int:
         vitest_dir=args.vitest_dir,
         pytest_dir=args.pytest_dir,
         e2e_status_dir=args.e2e_status_dir,
+        plugin_sdk_dir=args.plugin_sdk_dir,
+        expected_sdk_versions=expected_sdk_versions or None,
     )
     if args.json_out is not None:
         args.json_out.write_text(
