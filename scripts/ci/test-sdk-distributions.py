@@ -76,6 +76,22 @@ def _parse_junit_counts(report: Path) -> dict[str, int]:
     }
 
 
+def _find_tsc_binary() -> str:
+    explicit = os.environ.get("TSC_BINARY_PATH")
+    if explicit and Path(explicit).is_file() and os.access(explicit, os.X_OK):
+        return explicit
+    for candidate in (
+        str(ROOT / "apps/web/node_modules/.bin/tsc"),
+        str(ROOT / "node_modules/.bin/tsc"),
+        shutil.which("tsc"),
+    ):
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise RuntimeError(
+        "Missing executable tsc binary required for strict @yoao/plugin-sdk declaration verification"
+    )
+
+
 def _find_esbuild_binary() -> tuple[str, bool]:
     explicit = os.environ.get("ESBUILD_BINARY_PATH")
     if explicit and Path(explicit).is_file() and os.access(explicit, os.X_OK):
@@ -157,8 +173,9 @@ def _run_js_tarball_tests(
             (
                 "import { fileURLToPath } from 'node:url';"
                 "const mainPath = fileURLToPath(import.meta.resolve('@yoao/plugin-sdk'));"
+                "const contractsPath = fileURLToPath(import.meta.resolve('@yoao/plugin-sdk/contracts'));"
                 "const sandboxPath = fileURLToPath(import.meta.resolve('@yoao/plugin-sdk/sandbox'));"
-                "console.log(JSON.stringify({ mainPath, sandboxPath }));"
+                "console.log(JSON.stringify({ mainPath, contractsPath, sandboxPath }));"
             ),
         ],
         cwd=js_work,
@@ -168,11 +185,253 @@ def _run_js_tarball_tests(
         check=True,
     )
     resolved = json.loads(resolve_check.stdout)
-    for key in ("mainPath", "sandboxPath"):
+    for key in ("mainPath", "contractsPath", "sandboxPath"):
         if not Path(resolved[key]).resolve().is_relative_to(installed_pkg):
             raise RuntimeError(
                 f"{key} resolved outside installed tarball: {resolved[key]}"
             )
+
+    for subpath in ("@yoao/plugin-sdk/contracts", "@yoao/plugin-sdk/sandbox"):
+        meta_out = js_work / f"meta-{subpath.rsplit('/', 1)[-1]}.json"
+        bundle_out = js_work / f"bundle-{subpath.rsplit('/', 1)[-1]}.js"
+        entry = js_work / f"entry-{subpath.rsplit('/', 1)[-1]}.mjs"
+        entry.write_text(f"export * from '{subpath}';\n", encoding="utf-8")
+        subprocess.run(
+            [
+                esbuild_bin,
+                str(entry),
+                "--bundle",
+                "--platform=browser",
+                "--format=esm",
+                f"--outfile={bundle_out}",
+                f"--metafile={meta_out}",
+            ],
+            cwd=js_work,
+            env=env,
+            check=True,
+        )
+        meta = json.loads(meta_out.read_text(encoding="utf-8"))
+        for inp in meta.get("inputs", {}):
+            if "node:" in inp:
+                raise RuntimeError(
+                    f"Browser bundle for {subpath} unexpectedly pulled Node module {inp}"
+                )
+
+    contracts_iife = js_work / "bundle-contracts-iife.js"
+    subprocess.run(
+        [
+            esbuild_bin,
+            str(js_work / "entry-contracts.mjs"),
+            "--bundle",
+            "--platform=browser",
+            "--format=iife",
+            "--global-name=YoaoContracts",
+            f"--outfile={contracts_iife}",
+        ],
+        cwd=js_work,
+        env=env,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            """
+import fs from "node:fs";
+import vm from "node:vm";
+
+const bundle = fs.readFileSync(process.argv[1], "utf8");
+const browserCheck = `
+;(() => {
+  if (typeof Buffer !== "undefined") throw new Error("Buffer must be undefined");
+  if (typeof process !== "undefined") throw new Error("process must be undefined");
+  const c = globalThis.YoaoContracts;
+  const enc = new TextEncoder();
+  const assertEq = (a, b, msg) => {
+    if (a !== b) throw new Error(msg + ": " + String(a) + " !== " + String(b));
+  };
+  const assertThrows = (fn, re) => {
+    let err = null;
+    try { fn(); } catch (e) { err = e; }
+    if (!err) throw new Error("Expected error matching " + re);
+    if (!re.test(String(err.message || err))) {
+      throw new Error("Unexpected error: " + String(err.message || err));
+    }
+  };
+
+  const view = c.validateUiView(c.uiView([c.markdown("中文浏览器运行校验")], { title: "中文标题", summary: "多字节摘要" }));
+  assertEq(view.protocol, "yoao-ui-view/v1", "uiView protocol");
+
+  const makeProps = (count, chunk, tail) => {
+    const props = {};
+    for (let i = 0; i < count; i += 1) {
+      props["p" + i] = { type: "string", description: chunk };
+    }
+    props.tail = { type: "string", description: tail };
+    return { type: "object", additionalProperties: false, properties: props };
+  };
+  const baseSchema = c.validateBoundedInputSchema(makeProps(26, "汉".repeat(190), "a"));
+  const remSchema = c.PLUGIN_UI_MAX_INPUT_SCHEMA_BYTES - enc.encode(JSON.stringify(baseSchema)).byteLength + 1;
+  if (remSchema <= 1 || remSchema > 700) throw new Error("Unexpected schema budget remainder: " + remSchema);
+  const schemaTail = "字".repeat(Math.floor(remSchema / 3)) + "a".repeat(remSchema % 3);
+  const exactSchema = c.validateBoundedInputSchema(makeProps(26, "汉".repeat(190), schemaTail));
+  assertEq(enc.encode(JSON.stringify(exactSchema)).byteLength, c.PLUGIN_UI_MAX_INPUT_SCHEMA_BYTES, "exact schema bytes");
+  assertThrows(
+    () => c.validateBoundedInputSchema(makeProps(26, "汉".repeat(190), schemaTail + "a")),
+    /maximum serialized size/,
+  );
+
+  const makeFmt = (props) => ({
+    manifest_schema: "yoao-extension-manifest/v1",
+    extension_point: "format_adapter",
+    plugin_id: "demo.format.browser",
+    version: "0.1.0",
+    publisher: "YOAO",
+    license: "MIT",
+    protocol_version: "yoao-format-adapter/stdio-v1",
+    entrypoint: ["python", "-m", "demo.adapter"],
+    capabilities: ["import"],
+    extension: {
+      format_id: "browser-demo",
+      adapter_version: "0.1.0",
+      media_types: ["image"],
+      import: {
+        accept: [".json"],
+        options: {
+          type: "object",
+          additionalProperties: false,
+          properties: props,
+        },
+      },
+    },
+  });
+  const baseFmtProps = {};
+  for (let i = 0; i < 7; i += 1) {
+    baseFmtProps["k" + i] = {
+      type: "string",
+      enum: Array.from({ length: 16 }, (_, j) => "中文选项" + i + "_" + j + "_" + "字".repeat(16)),
+    };
+  }
+  baseFmtProps.tail = { type: "string", enum: ["a"] };
+  const baseFmt = makeFmt(baseFmtProps);
+  const baseOptBytes = enc.encode(c.encodeCanonicalJson(baseFmt.extension.import.options)).byteLength;
+  const remOpt = 8192 - baseOptBytes + 1;
+  if (remOpt <= 1 || remOpt > 2500) throw new Error("Unexpected format option budget remainder: " + remOpt);
+  const optTail = "中".repeat(Math.floor(remOpt / 3)) + "a".repeat(remOpt % 3);
+  baseFmtProps.tail = { type: "string", enum: [optTail] };
+  assertEq(enc.encode(c.encodeCanonicalJson(makeFmt(baseFmtProps).extension.import.options)).byteLength, 8192, "exact format option bytes");
+  assertEq(c.validateManifest(makeFmt(baseFmtProps)).extension_point, "format_adapter", "exact format option accepted");
+  baseFmtProps.tail = { type: "string", enum: [optTail + "a"] };
+  assertThrows(() => c.validateManifest(makeFmt(baseFmtProps)), /exceeds 8 KiB/);
+})();
+`;
+const sandbox = {
+  TextEncoder,
+  TextDecoder,
+  URL,
+  console,
+  Buffer: undefined,
+  process: undefined,
+  require: undefined,
+};
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+vm.runInNewContext(bundle + browserCheck, sandbox);
+""",
+            str(contracts_iife),
+        ],
+        cwd=js_work,
+        env=env,
+        check=True,
+    )
+
+    tsc_bin = _find_tsc_binary()
+    ts_dir = js_work / "ts-consumer"
+    ts_dir.mkdir()
+    (ts_dir / "package.json").write_text(
+        json.dumps({"name": "ts-consumer", "private": True, "type": "module"}) + "\n",
+        encoding="utf-8",
+    )
+    (ts_dir / "tsconfig.json").write_text(
+        json.dumps(
+            {
+                "compilerOptions": {
+                    "target": "ES2022",
+                    "module": "NodeNext",
+                    "moduleResolution": "NodeNext",
+                    "strict": True,
+                    "skipLibCheck": False,
+                    "noEmit": True,
+                },
+                "include": ["consumer.ts"],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (ts_dir / "consumer.ts").write_text(
+        """import {
+  signPluginManifest,
+  validateManifest as validateRootManifest,
+  type ExtensionManifestV1,
+} from "@yoao/plugin-sdk";
+import {
+  PLUGIN_UI_MAX_INPUT_SCHEMA_BYTES,
+  PLUGIN_UI_MAX_PANELS,
+  PLUGIN_UI_MAX_PANEL_TITLE_LEN,
+  PLUGIN_UI_MAX_PAYLOAD_BYTES,
+  PLUGIN_UI_MAX_RPC_METHODS,
+  PLUGIN_UI_VIEW_MAX_DEPTH,
+  PLUGIN_UI_VIEW_MAX_NODES,
+  validateBoundedInputSchema,
+  validateManifest,
+  validateUiView,
+  type InferenceTask,
+  type PluginUiSandboxAllowedAction,
+  type WorkbenchExtensionManifestV1,
+} from "@yoao/plugin-sdk/contracts";
+import { createSandboxPanel, type SandboxContextV1 } from "@yoao/plugin-sdk/sandbox";
+
+const depthLimit: 4 = PLUGIN_UI_VIEW_MAX_DEPTH;
+const nodeLimit: 200 = PLUGIN_UI_VIEW_MAX_NODES;
+const payloadLimit: 262144 = PLUGIN_UI_MAX_PAYLOAD_BYTES;
+const schemaLimit: 16384 = PLUGIN_UI_MAX_INPUT_SCHEMA_BYTES;
+const panelLimit: 4 = PLUGIN_UI_MAX_PANELS;
+const titleLimit: 32 = PLUGIN_UI_MAX_PANEL_TITLE_LEN;
+const rpcLimit: 16 = PLUGIN_UI_MAX_RPC_METHODS;
+const taskKind: InferenceTask = "detect";
+const sandboxAction: PluginUiSandboxAllowedAction = "focus_annotation";
+
+export function checkAll(raw: unknown, ctx: SandboxContextV1): [
+  ExtensionManifestV1,
+  WorkbenchExtensionManifestV1 | null,
+  number,
+  string,
+  string,
+] {
+  const m1 = validateRootManifest(raw);
+  const m2 = validateManifest(raw);
+  validateBoundedInputSchema({ type: "object", additionalProperties: false, properties: {} });
+  validateUiView({ protocol: "yoao-ui-view/v1", nodes: [{ type: "markdown", content: "ok" }] });
+  void signPluginManifest;
+  void createSandboxPanel;
+  void ctx;
+  return [
+    m1,
+    m2.extension_point === "workbench" ? m2 : null,
+    depthLimit + nodeLimit + payloadLimit + schemaLimit + panelLimit + titleLimit + rpcLimit,
+    taskKind,
+    sandboxAction,
+  ];
+}
+""",
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [tsc_bin, "-p", str(ts_dir / "tsconfig.json")], cwd=js_work, env=env, check=True
+    )
 
     test_dir = js_work / "test"
     test_dir.mkdir()
@@ -264,6 +523,8 @@ def _run_js_tarball_tests(
         "skipped": skipped,
         "sandbox_bridge_tested": sandbox_tested,
         "cli_validate_tested": True,
+        "browser_vm_tested": True,
+        "strict_ts_tested": True,
     }
 
 
@@ -769,6 +1030,7 @@ def run_monorepo_plugin_sdk(
             f"--junitxml={core_xml}",
             "test_sdk.py",
             "test_format_adapter_sdk.py",
+            "test_monorepo_contract_parity.py",
             "trainer",
             cwd=tests_copy,
             env=core_env,

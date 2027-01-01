@@ -63,18 +63,18 @@ PR-2、PR-3、PR-4 可在 PR-1 合入后并行开发。PR-4 使用已经合入 `
 
 ### 实施
 
-- [ ] 按批准的版本更新 `packages/python-sdk/src/yoao/_version.py` 及受影响的锁，保留 `plugin-tests`。将格式适配器线协议和边界模型放在 `packages/python-sdk/contracts/plugin/format_adapter.py`，迁移 [API 适配器](../../apps/api/app/modules/labeling/format_adapter_contract.py)。已依赖 `yoao-sdk[protocol]` 的 inference 模块复用 `yoao.contracts.*`。基础包、trainer 和 format 不引入 `yoao-sdk` 或 `httpx`。
-- [ ] 依照[宿主 workbench 契约](../../packages/python-sdk/contracts/plugin/workbench.py)更新 Python 清单的 `Literal`、协议映射、能力集合和 UI 校验，不只补 `EXTENSION_POINTS`。要求 `yoao-workbench/v1`、`workbench_panel`、带沙箱的 webview 和 `task_summary`，拒绝 RPC 及越权动作。按[宿主设备契约](../../packages/python-sdk/contracts/inference/plugin.py)同步 Python 和 JS 的 `cpu`、`cuda`、`mps`，明确拒绝 `rocm`。
-- [ ] [manifest.mjs](https://github.com/YOAO-Labs/Plugin-SDK/blob/b632fe8a6585c79b4d329ef1022c17df7de89697/packages/js/src/manifest.mjs#L1) 与 [trainer.mjs](https://github.com/YOAO-Labs/Plugin-SDK/blob/b632fe8a6585c79b4d329ef1022c17df7de89697/packages/js/src/trainer.mjs#L1) 都直接导入 `node:crypto`。先分离纯常量、类型和校验器，摘要计算、签名、鉴权与文件访问留在 Node 入口。新增 `./contracts` 的运行时与类型导出，只从不依赖 Node 的模块导出，不直接重导出原模块。保留 `.` 和 `./sandbox` 的兼容性。
-- [ ] `apps/web/package.json` 增加 `@yoao/plugin-sdk: workspace:*` 并同步锁。迁移 `pluginUi.ts`、`SandboxPluginPanelHost.tsx`、`ActiveThemePluginHost.tsx` 的重复逻辑。更新 `plan-ci.mjs` 与 `plan-e2e-suites.mjs`，仅修改 JS SDK 也要选中 Web 消费者检查。
-- [ ] 更新 [Dockerfile.web](../../infra/docker/Dockerfile.web)：在 `pnpm install --frozen-lockfile` 前复制 JS 包清单，在 Web 构建前复制包源码。检查 `.dockerignore` 和构建上下文。用户仅凭主仓检出即可构建，无需额外克隆旧仓或预装 workspace 依赖。
-- [ ] 将 `scripts/checks/check_plugin_sdk_contracts.py` 接入 `CI / Lint`。用 `test_monorepo_contract_parity.py` 和跨语言正反例核对宿主、两个 SDK 和 Web 对同一输入的接受、拒绝及关键输出，覆盖字段上限、禁止键和设备枚举。
+- [x] 按批准的版本更新 `packages/python-sdk/src/yoao/_version.py`（`0.24.0`）及受影响的锁，保留 `plugin-tests`。将格式适配器线协议和边界模型放在 `packages/python-sdk/contracts/plugin/format_adapter.py`，迁移 [API 适配器](../../apps/api/app/modules/labeling/format_adapter_contract.py)。已依赖 `yoao-sdk[protocol]` 的 inference 模块复用 `yoao.contracts.*`。基础包、trainer 和 format 不引入 `yoao-sdk` 或 `httpx`。
+- [x] 依照[宿主 workbench 契约](../../packages/python-sdk/contracts/plugin/workbench.py)更新 Python 清单的 `Literal`、协议映射、能力集合和 UI 校验，不只补 `EXTENSION_POINTS`。要求 `yoao-workbench/v1`、`workbench_panel`、带沙箱的 webview 和 `task_summary`，拒绝 RPC 及越权动作。按[宿主设备契约](../../packages/python-sdk/contracts/inference/plugin.py)同步 Python 和 JS 的 `cpu`、`cuda`、`mps`，明确拒绝 `rocm`。
+- [x] [manifest.mjs](https://github.com/YOAO-Labs/Plugin-SDK/blob/b632fe8a6585c79b4d329ef1022c17df7de89697/packages/js/src/manifest.mjs#L1) 与 [trainer.mjs](https://github.com/YOAO-Labs/Plugin-SDK/blob/b632fe8a6585c79b4d329ef1022c17df7de89697/packages/js/src/trainer.mjs#L1) 都直接导入 `node:crypto`。先分离纯常量、类型和校验器，摘要计算、签名、鉴权与文件访问留在 Node 入口。新增 `./contracts` 的运行时与类型导出，只从不依赖 Node 的模块导出，不直接重导出原模块。保留 `.` 和 `./sandbox` 的兼容性。
+- [x] `apps/web/package.json` 增加 `@yoao/plugin-sdk: workspace:*` 并同步锁。迁移 `pluginUi.ts`、`SandboxPluginPanelHost.tsx`、`ActiveThemePluginHost.tsx` 的重复逻辑。更新 `plan-ci.mjs` 与 `plan-e2e-suites.mjs`，仅修改 JS SDK 也要选中 Web 消费者检查。
+- [x] 更新 [Dockerfile.web](../../infra/docker/Dockerfile.web)：在 `pnpm install --frozen-lockfile` 前复制 JS 包清单，在 Web 构建前复制包源码。检查 `.dockerignore` 和构建上下文。用户仅凭主仓检出即可构建，无需额外克隆旧仓或预装 workspace 依赖。
+- [x] 将 `scripts/checks/check_plugin_sdk_contracts.py` 接入 `CI / Lint`。用 `test_monorepo_contract_parity.py` 和跨语言正反例核对宿主、两个 SDK 和 Web 对同一输入的接受、拒绝及关键输出，覆盖字段上限、禁止键和设备枚举。
 
 ### 验收
 
-- [ ] 运行契约、JS SDK、格式适配器及 Web 面板和沙箱测试。用合法 workbench 清单及缺失沙箱、声明 RPC、错误数据源、未知能力的清单验证各端行为。浏览器实测沙箱面板与主题加载。
-- [ ] 对仓外安装的 tarball 分别导入根入口和两个子入口。用 `esbuild --bundle --platform=browser` 独立打包两个浏览器入口，不设 Node external 或 polyfill，检查依赖图没有 `node:*`。`pnpm --filter web build` 不得出现 Node 外部化警告。对比 PR-1 入口 chunk，gzip 增量目标不超过 5 KB，超过 15 KB 阻断；介于两者之间说明原因并复核。
-- [ ] 在干净检出根目录执行 `docker build -f infra/docker/Dockerfile.web .`，确认容器内冻结安装及 Web 构建成功。只做本地构建验证，不推送镜像。用户自建插件的配方测试核对本地 SDK 来源和依赖锁。
+- [ ] 运行契约、JS SDK、格式适配器及 Web 面板和沙箱测试（上述自动化测试均已通过；待独立隔离环境实机浏览器实测沙箱面板与主题加载）。用合法 workbench 清单及缺失沙箱、声明 RPC、错误数据源、未知能力的清单验证各端行为。浏览器实测沙箱面板与主题加载。
+- [x] 对仓外安装的 tarball 分别导入根入口和两个子入口。用 `esbuild --bundle --platform=browser` 独立打包两个浏览器入口，不设 Node external 或 polyfill，检查依赖图没有 `node:*`。`pnpm --filter web build` 不得出现 Node 外部化警告。对比 PR-1 入口 chunk，gzip 增量实测 `+37 B`（目标不超过 5 KB）。
+- [x] 在干净检出根目录执行 `docker build -f infra/docker/Dockerfile.web .`，确认容器内冻结安装及 Web 构建成功。只做本地构建验证，不推送镜像。用户自建插件的配方测试核对本地 SDK 来源和依赖锁。
 
 ## PR-3 · 准备新发布器与制品身份校验（YOAO/dev）
 

@@ -173,6 +173,9 @@ jobs:
         run: node scripts/checks/check-workflow-names.mjs --strict
       - name: API test hygiene check
         run: python3 scripts/checks/check_api_test_hygiene.py
+      - name: Plugin SDK contract parity check
+        if: needs.plan.outputs.lint-scope != 'docs'
+        run: uv run --project packages/python-sdk python scripts/checks/check_plugin_sdk_contracts.py
       - name: Prettier format check (docs scope)
         if: needs.plan.outputs.lint-scope == 'docs'
         run: pnpm format:prettier:check
@@ -769,7 +772,7 @@ jobs:
         if: matrix.run_js == true
       - name: Install JS SDK test toolchain
         if: matrix.run_js == true
-        run: pnpm install --frozen-lockfile --filter @yoao/plugin-sdk...
+        run: pnpm install --frozen-lockfile --filter @yoao/plugin-sdk... --filter web
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

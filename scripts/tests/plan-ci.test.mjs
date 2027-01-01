@@ -407,4 +407,13 @@ test("any SDK change selects monorepo Plugin SDK matrix across Python 3.10-3.12 
       changed,
     );
   }
+  const jsPlan = planCi({
+    eventName: "pull_request",
+    tier: "pr",
+    paths: ["packages/plugin-sdk-js/src/contracts.mjs"],
+  });
+  assert.equal(jsPlan.jobs.web, true);
+  assert.equal(jsPlan.jobs.vitest, true);
+  assert.equal(jsPlan.jobs.e2e_suites, true);
+  assert.deepEqual(jsPlan.expected_receipts.e2e_suites, ["smoke"]);
 });

@@ -17,6 +17,11 @@ import {
 } from "./ui-validation.mjs";
 
 export const PLUGIN_UI_VIEW_PROTOCOL = "yoao-ui-view/v1";
+const UTF8_ENCODER = new TextEncoder();
+
+function utf8ByteLength(text) {
+  return UTF8_ENCODER.encode(text).byteLength;
+}
 export const PLUGIN_UI_PROPOSAL_PROTOCOL = "yoao-ui-proposal/v1";
 export const PLUGIN_UI_SLOTS = Object.freeze(["workbench.inspector"]);
 export const PLUGIN_UI_RENDERERS = Object.freeze(["declarative", "webview"]);
@@ -295,7 +300,7 @@ function validateSchemaNode(schema, depth, path, requireObject = false) {
 
 export function validateBoundedInputSchema(schema, path = "input_schema") {
   const validated = validateSchemaNode(schema, 1, path, true);
-  const bytes = Buffer.byteLength(JSON.stringify(validated), "utf8");
+  const bytes = utf8ByteLength(JSON.stringify(validated));
   if (bytes > PLUGIN_UI_MAX_INPUT_SCHEMA_BYTES) {
     throw new UiViewValidationError(
       path,
@@ -1066,7 +1071,7 @@ export function validateUiView(payload, options = {}) {
   if (payload.summary !== undefined && payload.summary !== null) {
     out.summary = validateCanonicalText(payload.summary, 240, "summary");
   }
-  const bytes = Buffer.byteLength(JSON.stringify(out), "utf8");
+  const bytes = utf8ByteLength(JSON.stringify(out));
   if (bytes > PLUGIN_UI_MAX_PAYLOAD_BYTES) {
     throw new UiViewValidationError(
       "",

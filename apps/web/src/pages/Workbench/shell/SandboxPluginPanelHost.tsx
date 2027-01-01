@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
+import {
+  PLUGIN_UI_IMAGE_ANALYSIS_OUTPUT_TYPES,
+  PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
+} from "@yoao/plugin-sdk/sandbox";
 import { resolveImageAnalysisTarget, sameImageAnalysisTarget } from "../../../api/pluginUi";
 import type {
   PluginUiActionTarget,
@@ -215,8 +219,8 @@ function buildContextWithAnalysis(
   return {
     ...basePayload,
     image_analysis: {
-      protocol: imageAnalysis.protocol ?? "yoao-image-analysis/v1",
-      output_types: imageAnalysis.output_types ?? ["heatmap_2d"],
+      protocol: imageAnalysis.protocol ?? PLUGIN_UI_IMAGE_ANALYSIS_PROTOCOL,
+      output_types: imageAnalysis.output_types ?? [...PLUGIN_UI_IMAGE_ANALYSIS_OUTPUT_TYPES],
       models: imageAnalysis.models,
       status: analysisState?.status ?? "idle",
       error: analysisState?.error ?? null,

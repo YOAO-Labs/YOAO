@@ -94,6 +94,9 @@ importers:
       '@xyflow/react':
         specifier: ^12.11.1
         version: 12.11.1(@types/react-dom@19.2.7(@types/react@19.2.18))(@types/react@19.2.18)(immer@11.1.8)(react-dom@19.2.9(react@19.2.9))(react@19.2.9)
+      '@yoao/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk-js
       blurhash:
         specifier: ^2.0.5
         version: 2.0.5

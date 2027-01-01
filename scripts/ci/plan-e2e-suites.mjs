@@ -413,6 +413,7 @@ const sharedPaths = [
   "apps/web/e2e/helpers/",
   "packages/api-types/",
   "packages/plugin-catalog/",
+  "packages/plugin-sdk-js/",
   /^apps\/web\/(?:e2e\/global-|index\.html$|package\.json$|playwright|tsconfig|vite|postcss|tailwind)/,
   /^(?:infra\/compose\/)?docker-compose[^/]*\.ya?ml$/,
   "package.json",

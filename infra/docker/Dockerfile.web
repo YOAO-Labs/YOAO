@@ -6,17 +6,21 @@ COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY patches ./patches
 COPY apps/web/package.json apps/web/
 COPY packages/api-types/package.json packages/api-types/
+COPY packages/plugin-sdk-js/package.json packages/plugin-sdk-js/
 COPY scripts/ops/install-git-hooks.sh scripts/ops/
 RUN CI=1 pnpm install --frozen-lockfile
 COPY apps/api/openapi.snapshot.json apps/api/capability-registry.snapshot.json apps/api/
 COPY apps/web apps/web
 COPY packages/api-types packages/api-types
 COPY packages/plugin-catalog packages/plugin-catalog
+COPY packages/plugin-sdk-js packages/plugin-sdk-js
 COPY CHANGELOG.md ./
 ARG VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU=true
 ENV VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU=${VITE_EXPERIMENTAL_RASTER_MASK_WEBGPU}
 ARG VITE_EXPERIMENTAL_LARGE_IMAGE_TILES=true
 ENV VITE_EXPERIMENTAL_LARGE_IMAGE_TILES=${VITE_EXPERIMENTAL_LARGE_IMAGE_TILES}
+ARG NODE_OPTIONS=--max-old-space-size=4096
+ENV NODE_OPTIONS=${NODE_OPTIONS}
 RUN pnpm --filter web build
 
 FROM nginx:stable-alpine@sha256:dc5069ad14f19660b141b21236140b91656bf89bbc3e2417c70ae650cd66104c

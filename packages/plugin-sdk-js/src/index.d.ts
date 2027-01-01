@@ -7,7 +7,7 @@ export const MAX_ICON_BYTES: 65536;
 export const INFERENCE_EXECUTION_MODES: readonly ["container", "direct", "uv_venv"];
 export const TARGET_OS_VALUES: readonly ["linux", "darwin", "windows"];
 export const TARGET_ARCH_VALUES: readonly ["amd64", "arm64"];
-export const TARGET_DEVICE_VALUES: readonly ["cpu", "cuda", "mps", "rocm"];
+export const TARGET_DEVICE_VALUES: readonly ["cpu", "cuda", "mps"];
 export const TARGET_EXECUTION_MODES: readonly ["container", "uv_venv"];
 export const INFERENCE_TASK_VALUES: readonly [
   "detect",
@@ -54,7 +54,7 @@ export type ExtensionPoint = "inference" | "format_adapter" | "trainer" | "theme
 export type InferenceExecutionMode = "container" | "direct" | "uv_venv";
 export type TargetOs = "linux" | "darwin" | "windows";
 export type TargetArch = "amd64" | "arm64";
-export type TargetDevice = "cpu" | "cuda" | "mps" | "rocm";
+export type TargetDevice = "cpu" | "cuda" | "mps";
 export type TargetExecutionMode = "container" | "uv_venv";
 export type InferenceTask =
   | "detect"
@@ -278,9 +278,10 @@ export interface WorkbenchExtensionManifestV1 extends ExtensionManifestBaseV1 {
   protocol_version: "yoao-workbench/v1";
   capabilities: ["workbench_panel"];
   ui: PluginUiManifestV1;
-  entrypoint?: null;
-  resource?: null;
-  artifact?: null;
+  entrypoint?: never;
+  resource?: never;
+  artifact?: never;
+  extension?: never;
 }
 
 export type ExtensionManifestV1 =
@@ -561,17 +562,43 @@ export function validatePreviewSpec(payload: unknown): PreviewSpecV1;
 export function validatePreviewReport(payload: unknown): PreviewReportV1;
 
 export type PluginUiContext = "annotate:image" | "annotate:video" | "review:image" | "review:video";
+export type PluginUiSlot = "workbench.inspector";
+export type PluginUiRenderer = "declarative" | "webview";
 export type PluginUiTone = "neutral" | "info" | "positive" | "caution" | "danger";
 export type PluginUiAlertTone = "info" | "positive" | "caution" | "danger";
+export type PluginUiNodeType = PluginUiNodeV1["type"];
+export type PluginUiActionKind = PluginUiActionV1["kind"];
 
 export type PluginUiImageAnalysisProtocol = "yoao-image-analysis/v1";
 export type PluginUiImageAnalysisOutputType = "heatmap_2d";
 export type HeatmapColormap = "inferno" | "viridis" | "turbo" | "magma" | "jet" | "grayscale";
 
 export const PLUGIN_UI_IDENTIFIER_RE: RegExp;
+export const PLUGIN_UI_SLOTS: readonly ["workbench.inspector"];
+export const PLUGIN_UI_RENDERERS: readonly ["declarative", "webview"];
 export const PLUGIN_UI_CONTEXTS: readonly PluginUiContext[];
-export const PLUGIN_UI_ACTION_KINDS: readonly PluginUiActionV1["kind"][];
+export const PLUGIN_UI_NODE_TYPES: readonly [
+  "section",
+  "kv_list",
+  "table",
+  "metric_row",
+  "form",
+  "action_bar",
+  "alert",
+  "markdown",
+];
+export const PLUGIN_UI_TONES: readonly PluginUiTone[];
+export const PLUGIN_UI_ACTION_KINDS: readonly PluginUiActionKind[];
+export const PLUGIN_UI_MAX_PANELS: 4;
+export const PLUGIN_UI_MAX_PANEL_TITLE_LEN: 32;
+export const PLUGIN_UI_MAX_RPC_METHODS: 16;
 export const PLUGIN_UI_MAX_TIMEOUT_MS: 15000;
+export const PLUGIN_UI_MAX_INPUT_SCHEMA_BYTES: 16384;
+export const PLUGIN_UI_MAX_INPUT_SCHEMA_DEPTH: 4;
+export const PLUGIN_UI_MAX_INPUT_SCHEMA_PROPERTIES: 32;
+export const PLUGIN_UI_MAX_PAYLOAD_BYTES: 262144;
+export const PLUGIN_UI_VIEW_MAX_DEPTH: 4;
+export const PLUGIN_UI_VIEW_MAX_NODES: 200;
 export const PLUGIN_UI_VIEW_PROTOCOL: "yoao-ui-view/v1";
 export const PLUGIN_UI_RPC_OUTPUT_KINDS: readonly [
   "ui_view",

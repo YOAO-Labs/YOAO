@@ -2,54 +2,46 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Zero-dependency Node.js (`>=20`) and TypeScript (ESM + `.d.ts`) SDK for YOAO plugins. See [packages/README.md](../README.md) for workspace layout and package boundaries.
+Zero-dependency Node.js (`>=20`), browser, and Web Worker TypeScript/ESM SDK for YOAO plugins. See [packages/README.md](../README.md) for workspace layout and package boundaries.
 
-## Capabilities
+## Entry points
 
-- **Manifest validation**: `validateManifest`, `EXTENSION_MANIFEST_SCHEMA`, `FORMAT_ADAPTER_PROTOCOL_VERSION` (`yoao-format-adapter/stdio-v1`), and `yoao-inference/v2` constants (`INFERENCE_PROTOCOL_VERSION`, `INFERENCE_WIRE_PROTOCOL_VERSION`, `INFERENCE_EXECUTION_MODES`, `INFERENCE_TASK_VALUES`, `INFERENCE_CAPABILITIES`). Validates `yoao-extension-manifest/v1` offline across `inference` (`container`, `uv_venv`, and `direct` modes), `trainer`, `format_adapter` (`yoao-format-adapter/stdio-v1`), and `theme`.
-- **Declarative theme validation**: `validateThemeTokens` enforces `--sc-*` semantic CSS tokens for `light` and `dark` modes and rejects `url(...)`, `@import`, `javascript:`, CSS injection constructs, and unsafe values without executing third-party JavaScript.
-- **Trainer contract validation**: `TRAINER_PROTOCOL_VERSION`, `SHA256_PATTERN`, preview limit constants (`PREVIEW_*`), `canonicalJsonDigest`, and `yoao-trainer/v1` validators (`validateServingCompatibility`, `validateTrainerCapabilities`, `validateConfigResult`, `validateTrainSpec`, `validateTrainEvent`, `validateTrainReceipt`, `validatePreviewSpec`, `validatePreviewReport`).
-- **Auth helpers**: `verifyBearerToken` (constant-time Bearer token check via `crypto.timingSafeEqual`) and `readSecret` (direct environment variable or `*_FILE` secret loading).
-- **CLI (`yoao-plugin-js`)**: validates plugin manifests and declarative theme token files from the command line.
+| Import path                  | Runtime                                          | Purpose                                                                                                                                                                                                        |
+| ---------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@yoao/plugin-sdk`           | Node.js (uses `node:crypto`)                     | Full manifest validation, Ed25519 manifest signing/verification (`signPluginManifest`, `verifyPluginSignature`), auth helpers (`verifyBearerToken`, `readSecret`), and the `yoao-plugin-js` CLI                |
+| `@yoao/plugin-sdk/contracts` | Browser / Edge / Node (no Node globals)          | Pure contract constants, manifest and UI view validators (`validateManifest`, `validateThemeTokens`, `validateUiView`, `validateBoundedInputSchema`, `validateSandboxUiTree`), and trainer protocol validators |
+| `@yoao/plugin-sdk/sandbox`   | Sandboxed Web Worker / Browser (no Node globals) | Workbench panel worker runtime (`createSandboxPanel`), bridge version checks, and sandbox UI tree validation                                                                                                   |
 
-## Usage
+## Quick start
 
-### Programmatic API (ESM and TypeScript)
-
-```js
-import { validateManifest, validateThemeTokens } from "@yoao/plugin-sdk";
-
-const manifest = validateManifest({
-  manifest_schema: "yoao-extension-manifest/v1",
-  extension_point: "theme",
-  plugin_id: "custom.theme.midnight",
-  version: "0.1.0",
-  publisher: "Custom Publisher",
-  license: "MIT",
-  protocol_version: "yoao-theme/v1",
-  capabilities: ["dark"],
-  extension: { theme_id: "midnight", tokens_file: "tokens.json" },
-});
-
-const tokens = validateThemeTokens({
-  dark: { "--sc-bg": "#0b1120", "--sc-fg": "#f8fafc" },
-});
-```
-
-### CLI
-
-When installed as a package dependency:
+### 1. Declarative theme validation (`theme`)
 
 ```sh
-yoao-plugin-js validate ./manifest.json
-yoao-plugin-js validate-theme ./tokens.json
+yoao-plugin init --type theme ./my-theme-plugin
+npm install -D @yoao/plugin-sdk
+npx yoao-plugin-js validate ./my-theme-plugin/manifest.json
+npx yoao-plugin-js validate-theme ./my-theme-plugin/tokens.json
 ```
 
-Or run directly from a local repository checkout (from `packages/plugin-sdk-js`):
+### 2. Sandboxed workbench panel (`workbench`)
+
+Generate a buildable panel project containing `src/panel.worker.mjs`, `manifest.template.json`, `package.json`, and `build-panel.mjs`:
 
 ```sh
-node src/cli.mjs validate ./manifest.json
-node src/cli.mjs validate-theme ./tokens.json
+yoao-plugin init --type workbench ./my-workbench-panel
+cd ./my-workbench-panel
+npm install
+npm run build
+npm run validate
+```
+
+- The default build bundles `src/panel.worker.mjs` into `dist/panel.worker.js`, computes the real `sha256` and `size_bytes`, writes `dist/manifest.json`, and signs `dist/my-workbench-panel.zip` with a local ephemeral key (`key_id: "ephemeral-demo"`). Private keys are never packed into the ZIP.
+- For host installation under publisher trust, pass `--private-key <path/to/ed25519.pem> --key-id <author-key>` (or set `YOAO_PLUGIN_SIGNING_KEY_FILE`) and have a platform administrator trust the matching public key.
+
+### 3. Browser-safe contract validation
+
+```ts
+import { validateManifest, validateThemeTokens, validateUiView } from "@yoao/plugin-sdk/contracts";
 ```
 
 ## Testing

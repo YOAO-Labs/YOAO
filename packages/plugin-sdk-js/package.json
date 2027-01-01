@@ -31,6 +31,10 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
     },
+    "./contracts": {
+      "types": "./src/contracts.d.ts",
+      "import": "./src/contracts.mjs"
+    },
     "./sandbox": {
       "types": "./src/sandbox-bridge.d.ts",
       "import": "./src/sandbox-bridge.mjs"
