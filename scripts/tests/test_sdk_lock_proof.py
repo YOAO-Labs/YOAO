@@ -292,6 +292,98 @@ def test_catalog_refresh_is_bound_to_the_merged_consumer_and_preserves_pins(
         verify()
 
 
+def inference_files(version):
+    root = "plugins/inference/example"
+    identity = f'name = "example"\nversion = "{version}"\n'
+    project = f'[project]\n{identity}dependencies = ["yoao-sdk==0.21.0"]\n'
+    locked = (
+        f'[[package]]\n{identity}source = {{ editable = "." }}\n\n'
+        '[[package]]\nname = "yoao-sdk"\nversion = "0.21.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+    )
+    target = {"lockfile": "uv.lock", "lockfile_sha256": digest(locked)}
+    plugin = {
+        "repo_path": root,
+        "extension_point": "inference",
+        "version": version,
+        **target,
+        "target_artifacts": [{"device": "cuda"}, target],
+    }
+    return {
+        f"{root}/pyproject.toml": project,
+        f"{root}/uv.lock": locked,
+        proof.CATALOG: json.dumps({"plugins": [plugin]}, indent=2) + "\n",
+    }
+
+
+@pytest.mark.parametrize("merged", [False, True])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "bump",
+        "dependency",
+        "registry",
+        "root",
+        "project",
+        "target",
+        "downgrade",
+        "prerelease",
+        "mode",
+        "extra",
+    ],
+)
+def test_only_registered_self_version_and_derived_hashes_can_move(
+    repos, merged, change
+):
+    repo = "YOAO-Plugins"
+    project = "plugins/inference/example/pyproject.toml"
+    lock = "plugins/inference/example/uv.lock"
+    index = proof.CATALOG
+    approved = inference_files("1.0.0")
+    approved["scripts/plugin-sdk-requirements.lock"] = "approved"
+    updates = proposals(repos, **{repo: approved})
+    advance(repos, repo, "a" * 40, merge=True)
+    head = "b" * 40
+    source = repos.files[head] = repos.files["a" * 40].copy()
+    version = {"downgrade": "0.9.0", "prerelease": "1.1.0rc1"}.get(change, "1.1.0")
+    source.update(inference_files(version))
+    if change in {"dependency", "registry", "root"}:
+        old, new = {
+            "dependency": ("0.21.0", "0.22.0"),
+            "registry": ("pypi.org", "mirror.example"),
+            "root": ("1.1.0", "1.2.0"),
+        }[change]
+        original = source[lock]
+        source[lock] = original.replace(old, new)
+        source[index] = source[index].replace(digest(original), digest(source[lock]))
+    elif change == "project":
+        source[project] += 'requires-python = ">=3.12"\n'
+    elif change == "target":
+        source[index] = source[index].replace(digest(source[lock]), "a" * 64, 1)
+    elif change == "extra":
+        source["scripts/plugin-sdk-requirements.lock"] = "not approved"
+    consumer = {"pr": 42, "head_sha": head, "merge_sha": None}
+    if merged:
+        consumer["merge_sha"] = "c" * 40
+        advance(repos, repo, consumer["merge_sha"])
+        repos.files[consumer["merge_sha"]] = source.copy()
+    if change == "mode":
+        repos.modes[consumer["merge_sha"] or head, project] = "120000"
+
+    def verify():
+        return proof.verify(
+            updates, VERSIONS, repos.bases, root=123, plugin_consumer=consumer
+        )
+
+    if change == "bump":
+        assert verify()[repo]["checkout_sha"] == repos.bases[repo]
+        if not merged:
+            return
+        source[lock] += "unreviewed"
+    with pytest.raises(ValueError):
+        verify()
+
+
 def test_no_change_cannot_hide_missing_projects_or_stale_contents(repos):
     updates = proposals(repos)
     repo = "YOAO-Plugins"

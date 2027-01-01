@@ -1,5 +1,7 @@
+import hashlib
 import json
 import re
+import tomllib
 
 from sdk_integration import BRANCHES, commit_sha
 import sdk_pr
@@ -63,19 +65,68 @@ def _ancestor(repo, ancestor, revision):
             raise ValueError(f"{repo}: {revision} does not include {ancestor}")
 
 
-def _verify_source_snapshot(repo, approved_sha, current, blob, consumer):
-    merged = consumer["merge_sha"]
-    _ancestor(repo, approved_sha, merged)
-    for sha in {consumer["head_sha"], merged} - {current}:
-        _, tree = sdk_pr.tree(repo, sha)
-        if tree.get(CATALOG) != blob:
-            raise ValueError("Catalog differs from the registered consumer")
+def _version(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value
+    ):
+        raise ValueError("Expected a stable plugin version")
+    return tuple(map(int, value.split(".")))
 
+
+def _inference_bump(repo, sha, files, plugin, version):
+    root, old = plugin["repo_path"], plugin["version"]
+    project, lock = f"{root}/pyproject.toml", f"{root}/uv.lock"
+    if (
+        plugin["extension_point"] != "inference"
+        or not re.fullmatch(r"plugins/inference/[a-z0-9-]+", root)
+        or plugin["lockfile"] != "uv.lock"
+        or _version(version) <= _version(old)
+        or project not in files
+        or lock not in files
+    ):
+        raise ValueError(f"{root}: not an approved inference project upgrade")
+
+    metadata = sdk_pr.contents(repo, sha, project)
+    name = tomllib.loads(metadata.decode())["project"]["name"]
+    locked = sdk_pr.contents(repo, sha, lock)
+    # Undo just the two self-version lines, then prove every original byte.
+    for path, content, section, suffix in (
+        (project, metadata, "[project]", ""),
+        (lock, locked, "[[package]]", 'source = { editable = "." }\n'),
+    ):
+        prefix = f'{section}\nname = "{name}"\nversion = "'
+        current = f'{prefix}{version}"\n{suffix}'.encode()
+        previous = f'{prefix}{old}"\n{suffix}'.encode()
+        if (
+            content.count(current) != 1
+            or hashlib.sha256(content.replace(current, previous)).hexdigest()
+            != files[path]
+        ):
+            raise ValueError(f"{path}: changed beyond the plugin version")
+
+    digest = hashlib.sha256(locked).hexdigest()
+    plugin["version"] = version
+    for entry in (plugin, *plugin["target_artifacts"]):
+        if entry.get("lockfile") == "uv.lock":
+            if entry["lockfile_sha256"] != files[lock]:
+                raise ValueError(f"{root}: inconsistent approved lock digest")
+            entry["lockfile_sha256"] = digest
+    return {project, lock}
+
+
+def _verify_consumer_files(repo, approved_sha, current, files, changed):
+    if CATALOG not in changed:
+        raise ValueError("Plugin lock changes require a matching catalog")
     expected = json.loads(sdk_pr.contents(repo, approved_sha, CATALOG))
     actual = sdk_pr.contents(repo, current, CATALOG)
+    allowed = {CATALOG}
     for before, after in zip(
         expected["plugins"], json.loads(actual)["plugins"], strict=True
     ):
+        if before.get("version") != after.get("version"):
+            allowed.update(
+                _inference_bump(repo, current, files, before, after["version"])
+            )
         if "submodule_snapshot" not in before:
             continue
         for key in ("base_sha256", "source_tree_sha256"):
@@ -85,8 +136,9 @@ def _verify_source_snapshot(repo, approved_sha, current, blob, consumer):
             ):
                 raise ValueError("Invalid plugin source digest")
             before["submodule_snapshot"][key] = digest
-    if actual != (json.dumps(expected, indent=2, ensure_ascii=False) + "\n").encode():
-        raise ValueError("Plugin catalog changed beyond source digests")
+    encoded = (json.dumps(expected, indent=2, ensure_ascii=False) + "\n").encode()
+    if changed != allowed or actual != encoded:
+        raise ValueError("Unexpected plugin lock or catalog changes")
 
 
 def _revision(repo, update, pair, current, root, plugin_consumer):
@@ -142,15 +194,17 @@ def _revision(repo, update, pair, current, root, plugin_consumer):
             and plugin_consumer["pr"]
             and plugin_consumer["merge_sha"]
             and revision == current != (merged or base)
-            and changed == {CATALOG}
-            and CATALOG in live
-            and live[CATALOG][0] == "100644"
+            and all(path in live and live[path][0] == "100644" for path in changed)
         ):
             raise ValueError(f"{repo}: approved locks changed on the default branch")
         proof_sha = merged or base
-        _verify_source_snapshot(
-            repo, proof_sha, current, live[CATALOG], plugin_consumer
-        )
+        source_merge = plugin_consumer["merge_sha"]
+        _ancestor(repo, proof_sha, source_merge)
+        for sha in {plugin_consumer["head_sha"], source_merge} - {current}:
+            _, source = sdk_pr.tree(repo, sha)
+            if any(source.get(path) != live[path] for path in files):
+                raise ValueError("Locks differ from the registered consumer")
+        _verify_consumer_files(repo, proof_sha, current, files, changed)
     if (
         any(approved[path][0] != "100644" for path in files)
         or sdk_pr.fingerprints(
@@ -186,6 +240,23 @@ def verify(
         repo: _revision(repo, update, pair, baselines[repo], root, plugin_consumer)
         for repo, update in updates.items()
     }
+    if (
+        root
+        and plugin_consumer
+        and plugin_consumer["pr"]
+        and not plugin_consumer["merge_sha"]
+        and all(not rev["pr"] or rev["merge_sha"] for rev in revisions.values())
+    ):
+        repo = "YOAO-Plugins"
+        base, head = baselines[repo], plugin_consumer["head_sha"]
+        _, approved = sdk_pr.tree(repo, base)
+        _, source = sdk_pr.tree(repo, head)
+        files = updates[repo]["files"]
+        changed = {path for path in files if source.get(path) != approved[path]}
+        if any(path not in source or source[path][0] != "100644" for path in changed):
+            raise ValueError("Missing or non-regular plugin dependency file")
+        if changed:
+            _verify_consumer_files(repo, base, head, files, changed)
     for repo in revisions:
         sdk_pr.check_base(repo, baselines[repo])
     return revisions
