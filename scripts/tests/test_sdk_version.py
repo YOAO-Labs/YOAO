@@ -91,7 +91,7 @@ def check(**env):
 
 
 @pytest.mark.parametrize(
-    "file", ["src/yoao/cli.py", "contracts/schema.json", "MANIFEST.in"]
+    "file", ["src/yoao/cli.py", "contracts/schema.json", "MANIFEST.in", "README.md"]
 )
 def test_published_sdk_rejects_additions_and_deletions(repo, file):
     path = repo / file
@@ -108,7 +108,7 @@ def test_published_sdk_rejects_additions_and_deletions(repo, file):
 def test_only_published_metadata_requires_a_new_version(repo):
     (repo / "tests").mkdir()
     (repo / "tests/test_sdk.py").write_text("pass\n")
-    (repo / "README.md").write_text("docs\n")
+    (repo / "NOTES.md").write_text("internal notes\n")
     (repo / "uv.lock").write_text("version = 1\n")
     project = repo / "pyproject.toml"
     project.write_text(

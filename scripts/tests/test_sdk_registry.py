@@ -1419,6 +1419,7 @@ def test_plugin_publish_npm_preflight_idempotency_and_conflicts(
         ("js-example", False),
         ("js-metadata", False),
         ("platform-src", False),
+        ("platform-readme", False),
     ],
 )
 def test_push_version_and_registry_reuse_share_published_content_rules(
@@ -1445,6 +1446,7 @@ def test_push_version_and_registry_reuse_share_published_content_rules(
     write("packages/python-sdk/contracts/__init__.py", "CONTRACT = 1\n")
     write("packages/python-sdk/tests/test_smoke.py", "def test_ok(): pass\n")
     write("packages/python-sdk/LICENSE", "MIT\n")
+    write("packages/python-sdk/README.md", "# YOAO Python SDK\n")
     write(
         "packages/python-sdk/pyproject.toml",
         '[project]\nname = "yoao-sdk"\nversion = "1.2.3"\n[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
@@ -1533,6 +1535,8 @@ def test_push_version_and_registry_reuse_share_published_content_rules(
         )
     elif change == "platform-src":
         write("packages/python-sdk/src/yoao/extra.py", "X = 1\n")
+    elif change == "platform-readme":
+        write("packages/python-sdk/README.md", "# YOAO Python SDK updated\n")
 
     git("add", "-A")
     git("commit", "-q", "-m", f"change {change}")

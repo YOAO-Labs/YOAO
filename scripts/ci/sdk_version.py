@@ -38,7 +38,9 @@ HISTORICAL_PLUGIN_SDK_VERSIONS = frozenset(
     {"0.1.0", "0.2.0", "0.2.1", "0.3.0", "0.3.1", "0.4.0"}
 )
 
-PLATFORM_PUBLISHED_ENTRIES = frozenset({"src", "contracts", "MANIFEST.in", "LICENSE"})
+PLATFORM_PUBLISHED_ENTRIES = frozenset(
+    {"src", "contracts", "MANIFEST.in", "LICENSE", "README.md"}
+)
 PLUGIN_PY_PUBLISHED_ENTRIES = frozenset(
     {"src", "MANIFEST.in", "LICENSE", "README.md", "README.zh-CN.md"}
 )
