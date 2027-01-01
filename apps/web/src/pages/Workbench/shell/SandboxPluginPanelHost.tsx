@@ -229,7 +229,7 @@ function buildContextWithAnalysis(
 function SandboxError({ message, retry }: { message: string; retry: () => void }) {
   return (
     <div
-      className="flex flex-col gap-2 rounded-md border border-border bg-status-danger-soft p-3 text-xs text-status-danger"
+      className="m-3 flex flex-col gap-2 rounded-md border border-transparent bg-status-danger-soft p-3 text-xs text-status-danger"
       data-testid="sandbox-panel-error"
       role="alert"
     >
@@ -557,7 +557,7 @@ function SandboxSession({
   const analysisRunning = imageAnalysisState?.status === "running";
   return (
     <div
-      className="flex flex-1 flex-col"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
       data-testid="sandbox-panel-host"
       data-sandbox-state={ready ? "ready" : "handshaking"}
     >
@@ -572,7 +572,7 @@ function SandboxSession({
       )}
       <div className="relative min-h-16 flex-1 overflow-hidden">
         {!ready && (
-          <div className="absolute inset-0 z-base flex items-center justify-center gap-2 bg-background/80 text-xs text-muted-foreground">
+          <div className="absolute inset-0 z-base flex items-center justify-center gap-2 bg-card/80 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
             <span>正在建立隔离沙箱会话…</span>
           </div>
@@ -583,13 +583,13 @@ function SandboxSession({
           referrerPolicy="no-referrer"
           title={`${panel.title} 插件沙箱`}
           onLoad={(event) => handleIframeLoad(event.currentTarget)}
-          className="absolute inset-0 size-full border-0 bg-background"
+          className="absolute inset-0 size-full border-0 bg-card"
           data-testid="sandbox-panel-iframe"
         />
       </div>
       {controls.length > 0 && (
         <div
-          className="flex max-h-1/2 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-border bg-muted/40 px-3 py-2"
+          className="flex max-h-1/2 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto overscroll-contain border-t border-border bg-card px-3 py-2.5"
           data-testid="sandbox-host-actions"
           role="region"
           aria-label="宿主授权动作"
@@ -609,7 +609,7 @@ function SandboxSession({
                 key={key}
                 type="button"
                 size="sm"
-                className="h-auto min-h-(--sc-ctrl-h-sm) max-w-full py-1 text-balance leading-(--sc-leading-sm) whitespace-normal wrap-anywhere data-[agent-confirm]:w-full"
+                className="h-auto min-h-(--sc-ctrl-h-sm) max-w-full px-3 py-2 text-balance leading-(--sc-leading-sm) whitespace-normal wrap-anywhere data-[agent-confirm]:w-full"
                 variant={
                   button.style === "primary"
                     ? "primary"
@@ -625,10 +625,13 @@ function SandboxSession({
                 data-testid={`sandbox-host-action-${button.id}`}
               >
                 {control.kind === "analyze_image" ? (
-                  <span>
-                    分析当前图片
-                    <span className="block text-xs leading-normal">
-                      发送给模型 <bdi>{control.request.model_id}</bdi>
+                  <span className="flex flex-col items-center gap-0.5 text-center">
+                    <span className="inline-flex items-center gap-1.5 font-medium leading-tight">
+                      {analysisRunning ? <Spinner className="size-3.5 shrink-0" /> : null}
+                      <span>分析当前图片</span>
+                    </span>
+                    <span className="block text-xs font-normal leading-tight opacity-75">
+                      发送给模型 <bdi className="font-mono">{control.request.model_id}</bdi>
                     </span>
                   </span>
                 ) : (

@@ -6,54 +6,66 @@
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'sha256-Am48U3KFjYihMhn7d4oX5vz1ZpkdnTXk+x2BXN8qMF4=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-DdQcbYjbX1cSaZyHQq+9U6PJguR5HlGCdYou7qddVpA='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-Am48U3KFjYihMhn7d4oX5vz1ZpkdnTXk+x2BXN8qMF4=' blob:; worker-src blob:; child-src blob:; style-src 'sha256-OJXNRfrzs2RDBIz1QEGDe9hRWW6u+YUXGoCPw/Qoqyo='; img-src 'none'; media-src 'none'; connect-src 'none'; font-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>YOAO Plugin Sandbox</title>
     <style>
       :root {
         color-scheme: light;
         --sb-bg: #ffffff;
-        --sb-surface: #f4f4f5;
-        --sb-border: #e4e4e7;
-        --sb-control-border: #85858e;
-        --sb-fg: #18181b;
-        --sb-muted: #71717a;
-        --sb-accent: #2563eb;
+        --sb-surface: #f2f3f6;
+        --sb-control-bg: #ffffff;
+        --sb-hover: #e9ebf0;
+        --sb-border: #eaecf0;
+        --sb-border-strong: #d3d7de;
+        --sb-control-border: #7e8390;
+        --sb-fg: #14161b;
+        --sb-body: #474b56;
+        --sb-muted: #60636e;
+        --sb-accent: #14161b;
+        --sb-accent-hover: #282c35;
         --sb-accent-fg: #ffffff;
-        --sb-pos-bg: #dcfce7;
-        --sb-pos-fg: #166534;
-        --sb-neg-bg: #fee2e2;
-        --sb-neg-fg: #991b1b;
-        --sb-caution-bg: #fef3c7;
+        --sb-pos-bg: #eaf5ec;
+        --sb-pos-fg: #1f6b30;
+        --sb-neg-bg: #fef0f2;
+        --sb-neg-fg: #be123c;
+        --sb-caution-bg: #fef7e6;
         --sb-caution-fg: #92400e;
-        --sb-info-bg: #dbeafe;
-        --sb-info-fg: #1e40af;
+        --sb-info-bg: #f3f0ff;
+        --sb-info-fg: #6d28d9;
       }
       :root[data-theme="dark"] {
         color-scheme: dark;
-        --sb-bg: #18181b;
-        --sb-surface: #27272a;
-        --sb-border: #3f3f46;
-        --sb-control-border: #797983;
-        --sb-fg: #f4f4f5;
-        --sb-muted: #a1a1aa;
-        --sb-accent: #3b82f6;
-        --sb-accent-fg: #ffffff;
-        --sb-pos-bg: #14532d;
-        --sb-pos-fg: #bbf7d0;
-        --sb-neg-bg: #7f1d1d;
-        --sb-neg-fg: #fecaca;
-        --sb-caution-bg: #78350f;
-        --sb-caution-fg: #fde68a;
-        --sb-info-bg: #1e3a8a;
-        --sb-info-fg: #bfdbfe;
+        --sb-bg: #0f1011;
+        --sb-surface: #161718;
+        --sb-control-bg: #161718;
+        --sb-hover: #23252a;
+        --sb-border: #23252a;
+        --sb-border-strong: #383b3f;
+        --sb-control-border: #73767c;
+        --sb-fg: #ededed;
+        --sb-body: #d0d6e0;
+        --sb-muted: #8a8f98;
+        --sb-accent: #ededed;
+        --sb-accent-hover: #dedfe2;
+        --sb-accent-fg: #08090a;
+        --sb-pos-bg: #132a1a;
+        --sb-pos-fg: #6ee790;
+        --sb-neg-bg: #2e1218;
+        --sb-neg-fg: #fda4af;
+        --sb-caution-bg: #2b1f0d;
+        --sb-caution-fg: #fcd34d;
+        --sb-info-bg: #1f1733;
+        --sb-info-fg: #c4b5fd;
       }
       * {
         box-sizing: border-box;
       }
       html {
         overscroll-behavior: contain;
-        scroll-padding-block: 10px;
+        scroll-padding-block: 12px;
+        scrollbar-width: thin;
+        scrollbar-color: var(--sb-border-strong) transparent;
       }
       html,
       body {
@@ -62,6 +74,10 @@
         background: var(--sb-bg);
         color: var(--sb-fg);
         font-family:
+          "Geist",
+          "PingFang SC",
+          "Noto Sans CJK SC",
+          "Microsoft YaHei",
           ui-sans-serif,
           system-ui,
           -apple-system,
@@ -69,15 +85,16 @@
           "Segoe UI",
           sans-serif;
         font-size: 0.8125rem;
-        line-height: 1.4;
+        line-height: 1.385;
         overflow-wrap: anywhere;
         font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
       }
       body {
         font-size: inherit;
       }
       #root {
-        padding: 10px;
+        padding: 12px;
       }
       :focus-visible {
         outline: 2px solid var(--sb-fg);
@@ -89,6 +106,9 @@
       }
       .sb-stack-h > .sb-field {
         flex: 1 1 9.5em;
+      }
+      .sb-stack-h:has(> .sb-field) {
+        align-items: flex-end;
       }
       strong {
         font-weight: 600;
@@ -143,11 +163,15 @@
       .sb-badge {
         display: inline-flex;
         align-items: center;
-        padding: 2px 6px;
-        border-radius: 4px;
-        font-size: 11px;
+        min-block-size: 20px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        font-size: 0.923em;
+        font-weight: 500;
         line-height: 1;
+        white-space: nowrap;
         background: var(--sb-surface);
+        color: var(--sb-body);
         border: 1px solid var(--sb-border);
       }
       .sb-badge.sb-tone-info {
@@ -173,10 +197,12 @@
       .sb-field {
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 5px;
       }
       .sb-label {
         font-size: 0.923em;
+        line-height: 1.333;
+        font-weight: 500;
         color: var(--sb-muted);
       }
       .sb-input,
@@ -184,39 +210,97 @@
         min-inline-size: 0;
         inline-size: 100%;
         min-block-size: 28px;
-        padding-inline: 6px;
+        padding-inline: 8px;
         border-radius: 6px;
         border: 1px solid var(--sb-control-border);
-        background: var(--sb-bg);
+        background: var(--sb-control-bg);
         color: var(--sb-fg);
         font: inherit;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          border-color 150ms ease,
+          background-color 150ms ease;
+      }
+      .sb-select option {
+        background: var(--sb-bg);
+        color: var(--sb-fg);
       }
       .sb-input[type="range"] {
-        margin: 0;
-        padding: 0;
+        appearance: none;
+        -webkit-appearance: none;
+        background: transparent;
         border: 0;
-        accent-color: var(--sb-fg);
+        padding: 0;
+        margin: 0;
+        cursor: pointer;
+      }
+      .sb-input[type="range"]::-webkit-slider-runnable-track {
+        height: 4px;
+        border-radius: 9999px;
+        background: var(--sb-border-strong);
+      }
+      .sb-input[type="range"]::-moz-range-track {
+        height: 4px;
+        border-radius: 9999px;
+        background: var(--sb-border-strong);
+      }
+      .sb-input[type="range"]::-webkit-slider-thumb {
+        appearance: none;
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--sb-fg);
+        border: 2px solid var(--sb-bg);
+        box-shadow: 0 0 0 1px var(--sb-control-border);
+        margin-top: -5px;
+        transition: transform 120ms ease;
+      }
+      .sb-input[type="range"]::-moz-range-thumb {
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--sb-fg);
+        border: 2px solid var(--sb-bg);
+        box-shadow: 0 0 0 1px var(--sb-control-border);
+        transition: transform 120ms ease;
+      }
+      .sb-input:disabled,
+      .sb-select:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
       }
       .sb-checkbox {
         display: inline-flex;
         align-items: center;
         gap: 6px;
         cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
       }
       .sb-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
         min-block-size: 28px;
-        padding: 4px 8px;
+        padding: 4px 10px;
         border-radius: 6px;
-        border: 1px solid var(--sb-control-border);
+        border: 1px solid var(--sb-border-strong);
         background: var(--sb-surface);
         color: var(--sb-fg);
         font: inherit;
+        font-weight: 500;
+        line-height: 1;
         cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease,
+          color 150ms ease,
+          transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
       }
-      @media (hover: hover) {
-        .sb-btn:hover:not(:disabled) {
-          border-color: var(--sb-fg);
-        }
+      .sb-btn:active:not(:disabled) {
+        transform: scale(0.97);
       }
       .sb-btn:disabled {
         opacity: 0.5;
@@ -230,6 +314,8 @@
       .sb-btn-ghost {
         background: transparent;
         border-color: transparent;
+        color: var(--sb-muted);
+        padding-inline: 6px;
       }
       .sb-list {
         list-style: none;
@@ -252,6 +338,10 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
+        -webkit-tap-highlight-color: transparent;
+        transition:
+          background-color 150ms ease,
+          border-color 150ms ease;
       }
       .sb-list-item[data-selected="true"] {
         border-color: var(--sb-accent);
@@ -287,6 +377,7 @@
         cursor: pointer;
         padding: 0;
         text-decoration: underline;
+        -webkit-tap-highlight-color: transparent;
       }
       .sb-diff {
         display: flex;
@@ -305,6 +396,7 @@
         color: inherit;
         cursor: pointer;
         font: inherit;
+        -webkit-tap-highlight-color: transparent;
       }
       .sb-diff-insert {
         background: var(--sb-pos-bg);
@@ -328,14 +420,27 @@
         margin: 4px 0;
       }
       .sb-empty {
-        padding: 16px 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 24px 12px;
         text-align: center;
         color: var(--sb-muted);
       }
+      .sb-empty > :first-child {
+        font-weight: 600;
+        color: var(--sb-fg);
+      }
       .sb-alert {
-        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
         border-radius: 6px;
         border: 1px solid var(--sb-border);
+        font-size: 0.923em;
+        line-height: 1.45;
       }
       .sb-alert.sb-tone-info {
         background: var(--sb-info-bg);
@@ -356,6 +461,59 @@
         background: var(--sb-neg-bg);
         color: var(--sb-neg-fg);
         border-color: transparent;
+      }
+      @media (hover: hover) {
+        .sb-btn:hover:not(:disabled) {
+          background: var(--sb-hover);
+          border-color: var(--sb-fg);
+        }
+        .sb-btn-primary:hover:not(:disabled) {
+          background: var(--sb-accent-hover);
+          border-color: var(--sb-accent-hover);
+        }
+        .sb-btn-ghost:hover:not(:disabled) {
+          background: var(--sb-hover);
+          border-color: transparent;
+          color: var(--sb-fg);
+        }
+        .sb-input:not([type="range"]):hover:not(:disabled),
+        .sb-select:hover:not(:disabled) {
+          border-color: var(--sb-fg);
+        }
+        .sb-input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
+          transform: scale(1.1);
+        }
+        .sb-input[type="range"]:hover:not(:disabled)::-moz-range-thumb {
+          transform: scale(1.1);
+        }
+        .sb-list-item:hover:not([data-selected="true"]) {
+          background: var(--sb-surface);
+          border-color: var(--sb-border-strong);
+        }
+        .sb-table tr[data-clickable="true"]:hover:not([data-selected="true"]) {
+          background: var(--sb-surface);
+        }
+        .sb-diff-btn:hover {
+          border-color: var(--sb-fg);
+        }
+        .sb-cell-btn:hover {
+          color: var(--sb-fg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .sb-input,
+        .sb-select,
+        .sb-input[type="range"]::-webkit-slider-thumb,
+        .sb-input[type="range"]::-moz-range-thumb,
+        .sb-btn,
+        .sb-list-item {
+          transition: none;
+        }
+        .sb-btn:active:not(:disabled),
+        .sb-input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb,
+        .sb-input[type="range"]:hover:not(:disabled)::-moz-range-thumb {
+          transform: none;
+        }
       }
     </style>
   </head>

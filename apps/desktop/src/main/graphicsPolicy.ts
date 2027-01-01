@@ -5,7 +5,7 @@ import { isAuthorizedSender } from "./security.js";
 
 export const MAX_CONSECUTIVE_GPU_CRASHES = 2;
 export const PLUGIN_SANDBOX_PATH = "/plugin-sandbox.html";
-export const PLUGIN_SANDBOX_STYLE_HASH = "sha256-DdQcbYjbX1cSaZyHQq+9U6PJguR5HlGCdYou7qddVpA=";
+export const PLUGIN_SANDBOX_STYLE_HASH = "sha256-OJXNRfrzs2RDBIz1QEGDe9hRWW6u+YUXGoCPw/Qoqyo=";
 export const PLUGIN_SANDBOX_SCRIPT_HASH = "sha256-Am48U3KFjYihMhn7d4oX5vz1ZpkdnTXk+x2BXN8qMF4=";
 
 const LOCAL_EXPOSED_HEADERS =
