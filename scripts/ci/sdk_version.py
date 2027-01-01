@@ -15,6 +15,8 @@ import tomllib
 PLATFORM_SDK = "packages/python-sdk"
 PLATFORM_VERSION_FILE = f"{PLATFORM_SDK}/src/yoao/_version.py"
 PLATFORM_PROJECT = f"{PLATFORM_SDK}/pyproject.toml"
+VERSION_FILE = PLATFORM_VERSION_FILE
+SOURCE_DIRS = {"src", "contracts"}
 
 PLUGIN_PY_SDK = "packages/plugin-sdk-python"
 PLUGIN_PY_VERSION_FILE = f"{PLUGIN_PY_SDK}/src/yoao_plugin_sdk/_version.py"
