@@ -49,6 +49,18 @@ def _candidate(run, attempt, sha):
     return {"id": _id(bundle["id"]), "digest": bundle["digest"]}
 
 
+def artifact_trees(release_pair):
+    trees = {}
+    for release in release_pair:
+        bound = package_trees(release, release.sha)
+        if duplicate := trees.keys() & bound.keys():
+            raise ValueError(
+                f"Duplicate SDK artifact tree binding: {', '.join(sorted(duplicate))}"
+            )
+        trees.update(bound)
+    return trees
+
+
 def _production(root, state):
     inputs = state["inputs"]
     mode = os.environ["MODE"]
@@ -110,10 +122,9 @@ def _production(root, state):
             or rev["base_ref"] != BRANCHES[repo]
         ):
             raise ValueError(f"{repo}: unexpected default branch")
-    trees = {
-        release.repo.split("/")[1]: package_trees(release, release.sha)
-        for release in releases(versions, baselines)
-    }
+    trees = artifact_trees(releases(versions, baselines))
+    if trees.keys() != versions.keys():
+        raise ValueError("SDK package trees must cover every approved artifact")
     return {
         "mode": mode,
         "baselines": baselines,

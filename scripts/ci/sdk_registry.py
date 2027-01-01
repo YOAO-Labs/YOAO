@@ -14,6 +14,16 @@ import tomllib
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
 
+from sdk_version import (
+    platform_published_tree_fingerprint,
+    plugin_js_published_tree_fingerprint,
+    plugin_python_published_tree_fingerprint,
+)
+
+
+REQUIRED_NPM_FILES = frozenset({"src", "README.md", "README.zh-CN.md", "LICENSE"})
+ALLOWED_NPM_FILES = REQUIRED_NPM_FILES | frozenset({"examples"})
+
 
 @dataclass(frozen=True)
 class Release:
@@ -22,9 +32,14 @@ class Release:
     version: str
     sha: str
     tag: str
-    sources: tuple[str, ...]
+    artifacts: tuple[tuple[str, str], ...]
     target: str
     release_input: str
+    workflow: str = "sdk-publish.yml"
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        return tuple(path.rsplit("/", 1)[-1] for _, path in self.artifacts)
 
     @property
     def wheel(self) -> str:
@@ -41,38 +56,61 @@ class Release:
         return None
 
 
-def releases(versions: dict, baselines: dict) -> tuple[Release, Release]:
+def releases(
+    versions: dict, baselines: dict, *, monorepo: bool = False
+) -> tuple[Release, Release]:
     sdk, plugin = versions["yoao-sdk"], versions["yoao-plugin-sdk"]
     if versions["@yoao/plugin-sdk"] != plugin or not all(
         re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version)
         for version in (sdk, plugin)
     ):
         raise ValueError("SDK versions must be matching stable X.Y.Z releases")
-    for repo in ("YOAO", "Plugin-SDK"):
+    required_repos = ("YOAO",) if monorepo else ("YOAO", "Plugin-SDK")
+    for repo in required_repos:
         if not re.fullmatch(r"[a-f0-9]{40}", baselines[repo]):
             raise ValueError("Expected a full lowercase commit SHA")
-    return (
-        Release(
+    platform = Release(
+        repo="YOAO-Labs/YOAO",
+        package="yoao-sdk",
+        version=sdk,
+        sha=baselines["YOAO"],
+        tag=f"sdk-v{sdk}",
+        artifacts=(("yoao-sdk", "packages/python-sdk"),),
+        target="pypi",
+        release_input="create_github_release",
+        workflow="sdk-publish.yml",
+    )
+    if monorepo:
+        plugin_release = Release(
             repo="YOAO-Labs/YOAO",
-            package="yoao-sdk",
-            version=sdk,
+            package="yoao-plugin-sdk",
+            version=plugin,
             sha=baselines["YOAO"],
-            tag=f"sdk-v{sdk}",
-            sources=("python-sdk",),
-            target="pypi",
+            tag=f"plugin-sdk-v{plugin}",
+            artifacts=(
+                ("yoao-plugin-sdk", "packages/plugin-sdk-python"),
+                ("@yoao/plugin-sdk", "packages/plugin-sdk-js"),
+            ),
+            target="pypi-and-npm",
             release_input="create_github_release",
-        ),
-        Release(
+            workflow="plugin-publish.yml",
+        )
+    else:
+        plugin_release = Release(
             repo="YOAO-Labs/Plugin-SDK",
             package="yoao-plugin-sdk",
             version=plugin,
             sha=baselines["Plugin-SDK"],
             tag=f"v{plugin}",
-            sources=("python", "js"),
+            artifacts=(
+                ("yoao-plugin-sdk", "packages/python"),
+                ("@yoao/plugin-sdk", "packages/js"),
+            ),
             target="pypi-and-npm",
             release_input="publish_github_release",
-        ),
-    )
+            workflow="sdk-publish.yml",
+        )
+    return (platform, plugin_release)
 
 
 class Missing(RuntimeError):
@@ -124,64 +162,191 @@ def github(endpoint: str, *, payload: dict | None = None, accept: str | None = N
     return result.stdout if accept else json.loads(result.stdout)
 
 
-def package_trees(release: Release, sha: str) -> dict[str, str]:
-    entries = github(f"{release.repo}/contents/packages?ref={sha}")
-    trees = {
-        entry["name"]: entry["sha"]
-        for entry in entries
-        if entry["name"] in release.sources
-        and entry["type"] == "dir"
-        and re.fullmatch(r"[0-9a-f]{40}", entry["sha"])
-    }
-    if len(trees) != len(release.sources):
-        raise RuntimeError(f"Missing SDK source directory at {release.repo}@{sha}")
+def package_trees(release: Release, sha: str) -> dict[str, dict[str, str]]:
+    by_parent: dict[str, list[tuple[str, str, str]]] = {}
+    for artifact, path in release.artifacts:
+        parent, sep, name = path.rpartition("/")
+        if not sep or not parent or not name:
+            raise ValueError(f"Invalid SDK package path: {path}")
+        by_parent.setdefault(parent, []).append((artifact, path, name))
+    trees: dict[str, dict[str, str]] = {}
+    for parent, items in by_parent.items():
+        entries = github(f"{release.repo}/contents/{parent}?ref={sha}")
+        by_name = {
+            entry["name"]: entry["sha"]
+            for entry in entries
+            if entry["type"] == "dir" and re.fullmatch(r"[0-9a-f]{40}", entry["sha"])
+        }
+        for artifact, path, name in items:
+            if name not in by_name:
+                raise RuntimeError(
+                    f"Missing SDK source directory {path} at {release.repo}@{sha}"
+                )
+            if artifact in trees:
+                raise ValueError(f"Duplicate SDK artifact binding: {artifact}")
+            trees[artifact] = {
+                "repo": release.repo,
+                "path": path,
+                "sha": by_name[name],
+            }
     return trees
 
 
-def _platform_sources(repo: str, tree: str, sha: str) -> tuple[dict, dict]:
+def _tree_entries(repo: str, tree: str, label: str) -> dict[str, tuple[str, str]]:
     response = github(f"{repo}/git/trees/{tree}")
     entries = {item["path"]: (item["mode"], item["sha"]) for item in response["tree"]}
     if (
         response["truncated"] is not False
         or response["sha"] != tree
         or len(entries) != len(response["tree"])
-        or entries["src"][0] != "040000"
-        or entries["contracts"][0] != "040000"
-        or entries.pop("uv.lock")[0] != "100644"
-        or entries.pop("pyproject.toml")[0] != "100644"
     ):
-        raise ValueError(f"Invalid platform package tree at {sha}")
-    content = github(
-        f"{repo}/contents/packages/python-sdk/pyproject.toml?ref={sha}",
-        accept="application/vnd.github.raw+json",
-    )
-    project = tomllib.loads(content.decode())
-    pins = project["dependency-groups"]["plugin-tests"]
-    if (
-        not isinstance(pins, list)
-        or len(pins) != 1
-        or not re.fullmatch(
-            r"yoao-plugin-sdk\[inference-runtime\]==\d+\.\d+\.\d+", pins[0]
-        )
-    ):
-        raise ValueError(f"Unexpected platform plugin test dependency at {sha}")
-    del project["dependency-groups"]["plugin-tests"]
-    return entries, project
-
-
-def _npm_sources(repo: str, tree: str):
-    response = github(f"{repo}/git/trees/{tree}")
-    entries = {item["path"]: (item["mode"], item["sha"]) for item in response["tree"]}
-    if (
-        response["truncated"] is not False
-        or response["sha"] != tree
-        or len(entries) != len(response["tree"])
-        or entries["src"][0] != "040000"
-        or entries["package.json"][0] != "100644"
-        or entries.pop("test")[0] != "040000"
-    ):
-        raise ValueError("Invalid npm package tree")
+        raise ValueError(f"Invalid {label}")
     return entries
+
+
+def _same_platform_sources(
+    repo: str, orig: dict[str, str], curr: dict[str, str], tagged: str, head: str
+) -> bool:
+    if orig["path"] != curr["path"]:
+        return False
+    orig_entries = _tree_entries(
+        repo, orig["sha"], f"platform package tree at {tagged}"
+    )
+    curr_entries = _tree_entries(repo, curr["sha"], f"platform package tree at {head}")
+    orig_pub, _ = platform_published_tree_fingerprint(
+        orig_entries, "[project]\nname = 'yoao-sdk'\n"
+    )
+    curr_pub, _ = platform_published_tree_fingerprint(
+        curr_entries, "[project]\nname = 'yoao-sdk'\n"
+    )
+    if orig_pub != curr_pub:
+        return False
+    if orig_entries["pyproject.toml"] == curr_entries["pyproject.toml"]:
+        return True
+    orig_toml = github(
+        f"{repo}/contents/{orig['path']}/pyproject.toml?ref={tagged}",
+        accept="application/vnd.github.raw+json",
+    ).decode()
+    curr_toml = github(
+        f"{repo}/contents/{curr['path']}/pyproject.toml?ref={head}",
+        accept="application/vnd.github.raw+json",
+    ).decode()
+    for sha, text in ((tagged, orig_toml), (head, curr_toml)):
+        project = tomllib.loads(text)
+        groups = project.get("dependency-groups")
+        if isinstance(groups, dict) and "plugin-tests" in groups:
+            pins = groups["plugin-tests"]
+            if (
+                not isinstance(pins, list)
+                or len(pins) != 1
+                or not re.fullmatch(
+                    r"yoao-plugin-sdk\[inference-runtime\]==\d+\.\d+\.\d+", pins[0]
+                )
+            ):
+                raise ValueError(f"Unexpected platform plugin test dependency at {sha}")
+    return platform_published_tree_fingerprint(
+        orig_entries, orig_toml
+    ) == platform_published_tree_fingerprint(curr_entries, curr_toml)
+
+
+def _same_plugin_python_sources(
+    repo: str, orig: dict[str, str], curr: dict[str, str], tagged: str, head: str
+) -> bool:
+    if orig["path"] != curr["path"]:
+        return False
+    if orig["sha"] == curr["sha"]:
+        return True
+    orig_entries = _tree_entries(
+        repo, orig["sha"], f"plugin Python package tree at {tagged}"
+    )
+    curr_entries = _tree_entries(
+        repo, curr["sha"], f"plugin Python package tree at {head}"
+    )
+    orig_pub, _ = plugin_python_published_tree_fingerprint(
+        orig_entries, "[project]\nname = 'yoao-plugin-sdk'\n"
+    )
+    curr_pub, _ = plugin_python_published_tree_fingerprint(
+        curr_entries, "[project]\nname = 'yoao-plugin-sdk'\n"
+    )
+    if orig_pub != curr_pub:
+        return False
+    if orig_entries["pyproject.toml"] == curr_entries["pyproject.toml"]:
+        return True
+    orig_toml = github(
+        f"{repo}/contents/{orig['path']}/pyproject.toml?ref={tagged}",
+        accept="application/vnd.github.raw+json",
+    ).decode()
+    curr_toml = github(
+        f"{repo}/contents/{curr['path']}/pyproject.toml?ref={head}",
+        accept="application/vnd.github.raw+json",
+    ).decode()
+    return plugin_python_published_tree_fingerprint(
+        orig_entries, orig_toml
+    ) == plugin_python_published_tree_fingerprint(curr_entries, curr_toml)
+
+
+def _same_npm_sources(
+    release: Release, orig: dict[str, str], curr: dict[str, str], tagged: str, head: str
+) -> bool:
+    if orig["path"] != curr["path"]:
+        return False
+    if orig["sha"] == curr["sha"]:
+        return True
+    orig_entries = _tree_entries(
+        release.repo, orig["sha"], f"npm package tree at {tagged}"
+    )
+    curr_entries = _tree_entries(
+        release.repo, curr["sha"], f"npm package tree at {head}"
+    )
+    orig_raw = github(
+        f"{release.repo}/contents/{orig['path']}/package.json?ref={tagged}",
+        accept="application/vnd.github.raw+json",
+    ).decode()
+    if orig_entries.get("package.json") == curr_entries.get("package.json"):
+        curr_raw = orig_raw
+    else:
+        curr_raw = github(
+            f"{release.repo}/contents/{curr['path']}/package.json?ref={head}",
+            accept="application/vnd.github.raw+json",
+        ).decode()
+    orig_pub, orig_meta = plugin_js_published_tree_fingerprint(orig_entries, orig_raw)
+    curr_pub, curr_meta = plugin_js_published_tree_fingerprint(curr_entries, curr_raw)
+    if (orig_pub, orig_meta) != (curr_pub, curr_meta):
+        return False
+    orig_manifest = json.loads(orig_raw)
+    curr_manifest = json.loads(curr_raw)
+    return _valid_npm_manifest(
+        orig_manifest, release, orig["path"]
+    ) and _valid_npm_manifest(curr_manifest, release, curr["path"])
+
+
+def _valid_npm_manifest(manifest: dict, release: Release, js_path: str) -> bool:
+    files = manifest.get("files")
+    if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+        return False
+    file_set = set(files)
+    bin_map = manifest.get("bin")
+    scripts = manifest.get("scripts")
+    repository = manifest.get("repository")
+    if repository is not None and repository != {
+        "type": "git",
+        "url": f"git+https://github.com/{release.repo}.git",
+        "directory": js_path,
+    }:
+        return False
+    return (
+        manifest.get("name") == "@yoao/plugin-sdk"
+        and manifest.get("version") == release.version
+        and REQUIRED_NPM_FILES <= file_set <= ALLOWED_NPM_FILES
+        and "main" not in manifest
+        and isinstance(bin_map, dict)
+        and all(
+            isinstance(path, str) and path.startswith("src/") and ".." not in path
+            for path in bin_map.values()
+        )
+        and isinstance(scripts, dict)
+        and not {"prepack", "prepare", "prepublishOnly"}.intersection(scripts)
+    )
 
 
 def _same_sources(release: Release, tagged: str, head: str) -> bool:
@@ -190,31 +355,23 @@ def _same_sources(release: Release, tagged: str, head: str) -> bool:
     if original == current:
         return True
     if release.package == "yoao-sdk":
-        return _platform_sources(
-            release.repo, original["python-sdk"], tagged
-        ) == _platform_sources(release.repo, current["python-sdk"], head)
-    if original["python"] != current["python"] or _npm_sources(
-        release.repo, original["js"]
-    ) != _npm_sources(release.repo, current["js"]):
+        return _same_platform_sources(
+            release.repo, original["yoao-sdk"], current["yoao-sdk"], tagged, head
+        )
+    if not _same_plugin_python_sources(
+        release.repo,
+        original["yoao-plugin-sdk"],
+        current["yoao-plugin-sdk"],
+        tagged,
+        head,
+    ):
         return False
-    manifest = json.loads(
-        github(
-            f"{release.repo}/contents/packages/js/package.json?ref={tagged}",
-            accept="application/vnd.github.raw+json",
-        )
-    )
-    return (
-        manifest["name"] == "@yoao/plugin-sdk"
-        and manifest["version"] == release.version
-        and set(manifest["files"]) == {"src", "README.md", "README.zh-CN.md", "LICENSE"}
-        and "main" not in manifest
-        and all(
-            path.startswith("src/") and ".." not in path
-            for path in manifest["bin"].values()
-        )
-        and not {"prepack", "prepare", "prepublishOnly"}.intersection(
-            manifest["scripts"]
-        )
+    return _same_npm_sources(
+        release,
+        original["@yoao/plugin-sdk"],
+        current["@yoao/plugin-sdk"],
+        tagged,
+        head,
     )
 
 
@@ -413,7 +570,7 @@ def dispatch(release: Release, branch: str) -> None:
             f"{release.sha} is not the current head of {release.repo}:{branch}"
         )
     response = github(
-        f"{release.repo}/actions/workflows/sdk-publish.yml/dispatches",
+        f"{release.repo}/actions/workflows/{release.workflow}/dispatches",
         payload={
             "ref": branch,
             "return_run_details": True,
@@ -451,7 +608,7 @@ def verified_release(
     if handoff:
         _verify_handoff(handoff)
     repository = github(release.repo)
-    branch = "dev" if release.package == "yoao-sdk" else "main"
+    branch = "dev" if release.repo == "YOAO-Labs/YOAO" else "main"
     if repository["visibility"] != "public" or repository["default_branch"] != branch:
         raise RuntimeError(
             f"Unexpected repository visibility or default: {release.repo}"
