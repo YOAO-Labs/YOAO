@@ -89,7 +89,6 @@ def _inference_bump(repo, sha, files, plugin, version):
     metadata = sdk_pr.contents(repo, sha, project)
     name = tomllib.loads(metadata.decode())["project"]["name"]
     locked = sdk_pr.contents(repo, sha, lock)
-    # Undo just the two self-version lines, then prove every original byte.
     for path, content, section, suffix in (
         (project, metadata, "[project]", ""),
         (lock, locked, "[[package]]", 'source = { editable = "." }\n'),
