@@ -11,6 +11,7 @@ import subprocess
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler
 from urllib.response import addinfourl
+from zipfile import ZipFile
 
 import pytest
 import yaml
@@ -19,25 +20,56 @@ import sdk_registry
 
 
 SDK = "repos/YOAO-Labs/YOAO"
-PLUGIN = "repos/YOAO-Labs/Plugin-SDK"
 SDK_SHA = "a" * 40
-PLUGIN_SHA = "b" * 40
 SDK_RELEASE = f"{SDK}/releases/tags/sdk-v1.2.3"
-PLUGIN_RELEASE = f"{PLUGIN}/releases/tags/v4.5.6"
+PLUGIN_RELEASE = f"{SDK}/releases/tags/plugin-sdk-v4.5.6"
 SDK_REF = f"{SDK}/git/ref/tags/sdk-v1.2.3"
-PLUGIN_REF = f"{PLUGIN}/git/ref/tags/v4.5.6"
+PLUGIN_REF = f"{SDK}/git/ref/tags/plugin-sdk-v4.5.6"
 SDK_COMMIT = f"{SDK}/commits/refs/tags/sdk-v1.2.3"
-PLUGIN_COMMIT = f"{PLUGIN}/commits/refs/tags/v4.5.6"
+PLUGIN_COMMIT = f"{SDK}/commits/refs/tags/plugin-sdk-v4.5.6"
 SDK_SUMS = f"{SDK}/releases/assets/10"
-PLUGIN_SUMS = f"{PLUGIN}/releases/assets/20"
+PLUGIN_SUMS = f"{SDK}/releases/assets/20"
 SDK_PYPI = "https://pypi.org/pypi/yoao-sdk/1.2.3/json"
+SDK_SIMPLE = "https://pypi.org/simple/yoao-sdk/"
 PLUGIN_PYPI = "https://pypi.org/pypi/yoao-plugin-sdk/4.5.6/json"
 NPM = "https://registry.npmjs.org/@yoao%2fplugin-sdk/4.5.6"
 TARBALL = "https://registry.npmjs.org/@yoao/plugin-sdk/-/plugin-sdk-4.5.6.tgz"
 SDK_WHEEL = "yoao_sdk-1.2.3-py3-none-any.whl"
 PLUGIN_WHEEL = "yoao_plugin_sdk-4.5.6-py3-none-any.whl"
 FILES = "https://files.pythonhosted.org/packages/ab/cd/1234/"
-DISPATCH = "/actions/workflows/sdk-publish.yml/dispatches"
+SDK_DISPATCH = f"{SDK}/actions/workflows/sdk-publish.yml/dispatches"
+PLUGIN_DISPATCH = f"{SDK}/actions/workflows/plugin-publish.yml/dispatches"
+
+
+def build_plugin_wheel_bytes(
+    version: str = "4.5.6", protocol_spec: str = ">=1.0.0,<2.0.0"
+) -> bytes:
+    buf = BytesIO()
+    stem = f"yoao_plugin_sdk-{version}"
+    metadata = (
+        f"Metadata-Version: 2.4\nName: yoao-plugin-sdk\nVersion: {version}\n"
+        f'Requires-Dist: yoao-sdk[protocol]{protocol_spec}; extra == "inference"\n'
+        f'Requires-Dist: yoao-sdk[protocol]{protocol_spec}; extra == "inference-runtime"\n'
+    )
+    with ZipFile(buf, "w") as archive:
+        archive.writestr(f"{stem}.dist-info/METADATA", metadata)
+        archive.writestr(
+            f"{stem}.dist-info/WHEEL",
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+    return buf.getvalue()
+
+
+DEFAULT_PLUGIN_WHEEL_BYTES = build_plugin_wheel_bytes()
+
+
+def plugin_pyproject_bytes(protocol_spec: str = ">=1.0.0,<2.0.0") -> bytes:
+    return (
+        '[project]\nname = "yoao-plugin-sdk"\n'
+        "[project.optional-dependencies]\n"
+        f'inference = ["yoao-sdk[protocol]{protocol_spec}"]\n'
+        f'inference-runtime = ["yoao-sdk[protocol]{protocol_spec}"]\n'
+    ).encode()
 
 
 def release(tag, asset):
@@ -76,29 +108,31 @@ class Services:
         self.writes = []
         self.missing = Counter()
         self.delays = []
-        self.runs = {SDK + DISPATCH: 91041, PLUGIN + DISPATCH: 72811}
+        self.runs = {SDK_DISPATCH: 91041, PLUGIN_DISPATCH: 72811}
         self.failed_run = None
+        self.plugin_bytes = DEFAULT_PLUGIN_WHEEL_BYTES
+        sdk_sha256 = hashlib.sha256(b"sdk").hexdigest()
         integrity = base64.b64encode(hashlib.sha512(b"npm").digest()).decode()
         self.data = {
             SDK: {"visibility": "public", "default_branch": "dev"},
-            PLUGIN: {"visibility": "public", "default_branch": "main"},
             SDK_RELEASE: release("sdk-v1.2.3", 10),
-            PLUGIN_RELEASE: release("v4.5.6", 20),
+            PLUGIN_RELEASE: release("plugin-sdk-v4.5.6", 20),
             SDK_COMMIT: SDK_SHA.encode(),
-            PLUGIN_COMMIT: PLUGIN_SHA.encode(),
+            PLUGIN_COMMIT: SDK_SHA.encode(),
             SDK_REF: {"object": {"type": "commit", "sha": SDK_SHA}},
-            PLUGIN_REF: {"object": {"type": "commit", "sha": PLUGIN_SHA}},
+            PLUGIN_REF: {"object": {"type": "commit", "sha": SDK_SHA}},
             f"{SDK}/git/ref/heads/dev": {"object": {"type": "commit", "sha": SDK_SHA}},
-            f"{PLUGIN}/git/ref/heads/main": {
-                "object": {"type": "commit", "sha": PLUGIN_SHA}
-            },
+            f"{SDK}/contents/packages/plugin-sdk-python/pyproject.toml?ref={SDK_SHA}": plugin_pyproject_bytes(),
             SDK_SUMS: checksum(b"sdk", SDK_WHEEL),
-            PLUGIN_SUMS: checksum(b"plugin", PLUGIN_WHEEL)
+            PLUGIN_SUMS: checksum(self.plugin_bytes, PLUGIN_WHEEL)
             + checksum(b"npm", "yoao-plugin-sdk-4.5.6.tgz"),
             SDK_PYPI: pypi("yoao-sdk", "1.2.3", SDK_WHEEL, b"sdk"),
-            PLUGIN_PYPI: pypi("yoao-plugin-sdk", "4.5.6", PLUGIN_WHEEL, b"plugin"),
+            SDK_SIMPLE: f'<a href="{FILES}{SDK_WHEEL}#sha256={sdk_sha256}">{SDK_WHEEL}</a>'.encode(),
+            PLUGIN_PYPI: pypi(
+                "yoao-plugin-sdk", "4.5.6", PLUGIN_WHEEL, self.plugin_bytes
+            ),
             FILES + SDK_WHEEL: b"sdk",
-            FILES + PLUGIN_WHEEL: b"plugin",
+            FILES + PLUGIN_WHEEL: self.plugin_bytes,
             NPM: {
                 "name": "@yoao/plugin-sdk",
                 "version": "4.5.6",
@@ -163,8 +197,6 @@ class Services:
                 SDK_SHA,
                 "--plugin-version",
                 "4.5.6",
-                "--plugin-sha",
-                PLUGIN_SHA,
                 "--wheels",
                 str(self.wheels),
                 *args,
@@ -190,7 +222,6 @@ def grouped(services, monkeypatch):
         "GH_READ_TOKEN": "read-only",
         "MODE": "publish",
         "GITHUB_SHA": SDK_SHA,
-        "PLUGIN_SHA": PLUGIN_SHA,
         "SDK_VERSION": "1.2.3",
         "PLUGIN_VERSION": "4.5.6",
     }.items():
@@ -221,6 +252,8 @@ def test_rechecks_before_each_dispatch_and_discards_partial_receipt(
     grouped.missing.update(
         [SDK_RELEASE, SDK_REF, SDK_PYPI, PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM]
     )
+    grouped.missing[SDK_RELEASE] += 1
+    grouped.missing[PLUGIN_RELEASE] += 1
     receipt = tmp_path / "official.json"
     assert grouped.run(
         "--publish", "--handoff", "handoff.json", "--receipt", str(receipt)
@@ -237,7 +270,7 @@ def test_rechecks_before_each_dispatch_and_discards_partial_receipt(
             name: hashlib.sha256(data).hexdigest()
             for name, data in [
                 ("yoao-sdk", b"sdk"),
-                ("yoao-plugin-sdk", b"plugin"),
+                ("yoao-plugin-sdk", grouped.plugin_bytes),
                 ("@yoao/plugin-sdk", b"npm"),
             ]
         }
@@ -256,7 +289,8 @@ def test_refresh_requires_current_approval_even_for_existing_releases(
     "override",
     [
         ("--sdk-sha", "d" * 40),
-        ("--plugin-sha", "e" * 40),
+        ("--released-sdk-sha", "d" * 40),
+        ("--released-plugin-sha", "e" * 40),
         ("--sdk-version", "2.0.0"),
         ("--plugin-version", "4.5.7"),
     ],
@@ -291,20 +325,20 @@ def test_never_substitutes_publisher_for_missing_read_token(grouped, monkeypatch
 def test_verification_proofs_bind_tag_commit_and_registry_bytes(services):
     sdk, plugin = sdk_registry.releases(
         {"yoao-sdk": "1.2.3", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
-        {"YOAO": SDK_SHA, "Plugin-SDK": PLUGIN_SHA},
+        {"YOAO": SDK_SHA},
     )
     sdk_wheel, sdk_proof = sdk_registry.verified_release(sdk)
     plugin_wheel, plugin_proof = sdk_registry.verified_release(plugin)
-    assert sdk_wheel == b"sdk" and plugin_wheel == b"plugin"
+    assert sdk_wheel == b"sdk" and plugin_wheel == services.plugin_bytes
     assert sdk_proof["yoao-sdk"]["sha"] == SDK_SHA
     assert (
         plugin_proof["yoao-plugin-sdk"]["sha256"]
-        == hashlib.sha256(b"plugin").hexdigest()
+        == hashlib.sha256(services.plugin_bytes).hexdigest()
     )
     assert plugin_proof["@yoao/plugin-sdk"] == {
         "version": "4.5.6",
-        "tag": "v4.5.6",
-        "sha": PLUGIN_SHA,
+        "tag": "plugin-sdk-v4.5.6",
+        "sha": SDK_SHA,
         "filename": "yoao-plugin-sdk-4.5.6.tgz",
         "sha256": hashlib.sha256(b"npm").hexdigest(),
         "integrity": services.data[NPM]["dist"]["integrity"],
@@ -319,7 +353,7 @@ def test_existing_releases_supply_verified_registry_bytes_without_dispatch(
     assert services.run(*flags) == 0
     assert {p.name: p.read_bytes() for p in services.wheels.iterdir()} == {
         SDK_WHEEL: b"sdk",
-        PLUGIN_WHEEL: b"plugin",
+        PLUGIN_WHEEL: services.plugin_bytes,
     }
     assert TARBALL in services.reads
     assert services.writes == []
@@ -329,10 +363,11 @@ def test_existing_releases_supply_verified_registry_bytes_without_dispatch(
     "arguments",
     [
         ("--sdk-version", "1.2.3rc1"),
+        ("--plugin-version", "0.4.0"),
         ("--plugin-version", "04.5.6"),
         ("--plugin-version", "4.5.6-dev"),
         ("--sdk-sha", "dev"),
-        ("--plugin-sha", "g" * 40),
+        ("--released-plugin-sha", "g" * 40),
         ("--pub",),
     ],
 )
@@ -346,19 +381,24 @@ def test_invalid_pair_fails_before_accessing_either_repository(services, argumen
 def test_default_never_creates_a_missing_release(services):
     services.missing[SDK_RELEASE] = 1
     assert services.run() == 1
-    assert not services.writes and PLUGIN not in services.reads
+    assert not services.writes and PLUGIN_RELEASE not in services.reads
 
 
-def test_dispatches_in_order_and_waits_for_each_exact_run(services):
+def test_dispatches_in_order_waits_for_simple_index_and_watches_each_exact_run(
+    services,
+):
     services.missing.update(
         [SDK_RELEASE, SDK_REF, SDK_PYPI, PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM]
     )
-    services.missing.update([SDK_RELEASE, NPM])
+    services.missing[SDK_RELEASE] += 2
+    services.missing[PLUGIN_RELEASE] += 1
+    services.missing[SDK_SIMPLE] = 1
+    services.missing[NPM] += 1
     assert services.run("--publish") == 0
     assert services.writes == [
         (
             "dispatch",
-            SDK + DISPATCH,
+            SDK_DISPATCH,
             {
                 "ref": "dev",
                 "return_run_details": True,
@@ -372,38 +412,71 @@ def test_dispatches_in_order_and_waits_for_each_exact_run(services):
         ("watch", "YOAO-Labs/YOAO", 91041),
         (
             "dispatch",
-            PLUGIN + DISPATCH,
+            PLUGIN_DISPATCH,
             {
-                "ref": "main",
+                "ref": "dev",
                 "return_run_details": True,
                 "inputs": {
-                    "ref": PLUGIN_SHA,
+                    "ref": SDK_SHA,
                     "target": "pypi-and-npm",
-                    "publish_github_release": "true",
+                    "create_github_release": "true",
                 },
             },
         ),
-        ("watch", "YOAO-Labs/Plugin-SDK", 72811),
+        ("watch", "YOAO-Labs/YOAO", 72811),
     ]
     assert services.delays
-    assert (services.wheels / PLUGIN_WHEEL).read_bytes() == b"plugin"
+    assert SDK_SIMPLE in services.reads
+    assert (services.wheels / PLUGIN_WHEEL).read_bytes() == services.plugin_bytes
 
 
 def test_rolling_only_the_plugin_reuses_the_platform_release(services):
     services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
+    services.missing[PLUGIN_RELEASE] += 1
     assert services.run("--publish") == 0
     assert [item[1] for item in services.writes] == [
-        PLUGIN + DISPATCH,
-        "YOAO-Labs/Plugin-SDK",
+        PLUGIN_DISPATCH,
+        "YOAO-Labs/YOAO",
     ]
     assert (services.wheels / SDK_WHEEL).read_bytes() == b"sdk"
 
 
+def test_single_platform_bump_blocks_before_dispatch_when_published_plugin_rejects_range(
+    services,
+):
+    bad_plugin = build_plugin_wheel_bytes("4.5.6", ">=1.0.0,<1.2.0")
+    services.data[PLUGIN_SUMS] = checksum(bad_plugin, PLUGIN_WHEEL) + checksum(
+        b"npm", "yoao-plugin-sdk-4.5.6.tgz"
+    )
+    services.data[PLUGIN_PYPI] = pypi(
+        "yoao-plugin-sdk", "4.5.6", PLUGIN_WHEEL, bad_plugin
+    )
+    services.data[FILES + PLUGIN_WHEEL] = bad_plugin
+    services.missing.update([SDK_RELEASE, SDK_REF, SDK_PYPI])
+    services.missing[SDK_RELEASE] += 1
+    assert services.run("--publish") == 1
+    assert not services.writes
+
+
+def test_single_plugin_bump_blocks_before_dispatch_when_source_pyproject_rejects_range(
+    services,
+):
+    services.data[
+        f"{SDK}/contents/packages/plugin-sdk-python/pyproject.toml?ref={SDK_SHA}"
+    ] = plugin_pyproject_bytes(">=1.0.0,<1.2.0")
+    services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
+    services.missing[PLUGIN_RELEASE] += 1
+    assert services.run("--publish") == 1
+    assert not services.writes
+
+
 def test_registry_propagation_timeout_never_redispatches(services):
-    services.missing.update([SDK_RELEASE, SDK_REF])
+    services.missing.update([SDK_RELEASE, SDK_REF, PLUGIN_RELEASE, PLUGIN_REF])
+    services.missing[SDK_RELEASE] += 1
+    services.missing[PLUGIN_RELEASE] += 1
     services.data[SDK_PYPI] = 404
     assert services.run("--publish") == 1
-    assert services.delays and PLUGIN not in services.reads
+    assert services.delays and PLUGIN_PYPI not in services.reads
     assert [item[0] for item in services.writes] == ["dispatch", "watch"]
 
 
@@ -411,8 +484,10 @@ def test_registry_propagation_timeout_never_redispatches(services):
 def test_partial_publication_requires_reconciliation(services, conflict):
     if conflict in (SDK_REF, SDK_PYPI):
         services.missing.update([SDK_RELEASE, SDK_REF, SDK_PYPI])
+        services.missing[SDK_RELEASE] += 1
     else:
         services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
+        services.missing[PLUGIN_RELEASE] += 1
     services.missing[conflict] = 0
     assert services.run("--publish") == 1
     assert not services.writes and not list(services.wheels.iterdir())
@@ -424,6 +499,9 @@ def test_partial_publication_requires_reconciliation(services, conflict):
 )
 def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
     services.missing.update([SDK_RELEASE, SDK_REF, SDK_PYPI])
+    services.missing[SDK_RELEASE] += 1
+    services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
+    services.missing[PLUGIN_RELEASE] += 1
     if failure == "token":
         monkeypatch.delenv("GH_TOKEN")
     elif failure == "head":
@@ -435,7 +513,7 @@ def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
         services.missing[SDK_PYPI] = 0
         services.data[SDK_PYPI] = 500
     elif failure == "run-id":
-        services.runs[SDK + DISPATCH] = None
+        services.runs[SDK_DISPATCH] = None
     elif failure == "watch":
         services.failed_run = 91041
     elif failure == "tag":
@@ -443,7 +521,7 @@ def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
     else:
         services.data[FILES + SDK_WHEEL] = b"wrong"
     assert services.run("--publish") == 1
-    assert PLUGIN not in services.reads
+    assert PLUGIN_PYPI not in services.reads
     assert not services.delays
     assert not list(services.wheels.iterdir())
     if failure in {"token", "head", "forbidden", "registry"}:
@@ -455,8 +533,8 @@ def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
     [
         "none",
         "diverged",
-        "python",
-        "js",
+        "plugin-sdk-python",
+        "plugin-sdk-js",
         "missing",
         "test",
         "bundled-test",
@@ -467,11 +545,11 @@ def test_platform_failure_stops_before_plugin(services, monkeypatch, failure):
 def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, change):
     tagged = "d" * 40
     services.data[PLUGIN_COMMIT] = tagged.encode()
-    services.data[f"{PLUGIN}/compare/{tagged}...{PLUGIN_SHA}?per_page=1"] = {
+    services.data[f"{SDK}/compare/{tagged}...{SDK_SHA}?per_page=1"] = {
         "merge_base_commit": {"sha": "e" * 40 if change == "diverged" else tagged}
     }
-    for sha in (PLUGIN_SHA, tagged):
-        services.data[f"{PLUGIN}/contents/packages?ref={sha}"] = [
+    for sha in (SDK_SHA, tagged):
+        services.data[f"{SDK}/contents/packages?ref={sha}"] = [
             {
                 "name": name,
                 "type": "dir",
@@ -480,24 +558,24 @@ def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, c
                 and (
                     change == name
                     or (
-                        name == "js"
+                        name == "plugin-sdk-js"
                         and change in {"test", "bundled-test", "manifest", "prepare"}
                     )
                 )
                 else "f" * 40,
             }
-            for name in ("python", "js")
-            if change != "missing" or name != "js"
+            for name in ("python-sdk", "plugin-sdk-python", "plugin-sdk-js")
+            if change != "missing" or name != "plugin-sdk-js"
         ]
     for tree in ("e" * 40, "f" * 40):
-        services.data[f"{PLUGIN}/git/trees/{tree}"] = {
+        services.data[f"{SDK}/git/trees/{tree}"] = {
             "sha": tree,
             "truncated": False,
             "tree": [
                 {
                     "path": "src",
                     "mode": "040000",
-                    "sha": tree if change == "js" else "1" * 40,
+                    "sha": tree if change == "plugin-sdk-js" else "1" * 40,
                 },
                 {"path": "test", "mode": "040000", "sha": tree},
                 {
@@ -522,22 +600,32 @@ def test_independent_refresh_requires_ancestor_and_both_plugin_trees(services, c
         if change == "prepare"
         else {"test": "node --test"},
     }
-    services.data[f"{PLUGIN}/contents/packages/js/package.json?ref={tagged}"] = (
-        json.dumps(tagged_pkg).encode()
-    )
+    services.data[
+        f"{SDK}/contents/packages/plugin-sdk-js/package.json?ref={tagged}"
+    ] = json.dumps(tagged_pkg).encode()
     if change == "manifest":
         services.data[
-            f"{PLUGIN}/contents/packages/js/package.json?ref={PLUGIN_SHA}"
+            f"{SDK}/contents/packages/plugin-sdk-js/package.json?ref={SDK_SHA}"
         ] = json.dumps({**tagged_pkg, "description": "changed metadata"}).encode()
     assert services.run("--publish") == (0 if change in {"none", "test"} else 1)
     assert not services.writes
 
 
 @pytest.mark.parametrize(
-    "change", ["lock", "src", "contracts", "project", "symlink", "partial", "arbitrary"]
+    "change",
+    [
+        "lock",
+        "deleted-plugin-tests",
+        "src",
+        "contracts",
+        "project",
+        "symlink",
+        "partial",
+        "arbitrary",
+    ],
 )
 @pytest.mark.parametrize("explicit_tag", [True, False])
-def test_platform_reuse_allows_only_lock_pin_drift_on_tag_descendants(
+def test_platform_reuse_allows_only_lock_and_deleted_plugin_tests_drift_on_tag_descendants(
     services, change, explicit_tag
 ):
     tagged = "d" * 40
@@ -567,23 +655,32 @@ def test_platform_reuse_allows_only_lock_pin_drift_on_tag_descendants(
             "tree": entries,
         }
         requirement = "unsafe" if change == "project" and sha == SDK_SHA else "httpx"
+        group_block = (
+            ""
+            if change == "deleted-plugin-tests" and sha == SDK_SHA
+            else (
+                "[dependency-groups]\n"
+                f'plugin-tests = ["yoao-plugin-sdk[inference-runtime]=={pin}"]\n'
+            )
+        )
         services.data[
             f"{SDK}/contents/packages/python-sdk/pyproject.toml?ref={sha}"
-        ] = (
-            f'[project]\ndependencies = ["{requirement}"]\n[dependency-groups]\n'
-            f'plugin-tests = ["yoao-plugin-sdk[inference-runtime]=={pin}"]\n'
-        ).encode()
-    requested = tagged if explicit_tag else SDK_SHA
+        ] = f'[project]\ndependencies = ["{requirement}"]\n{group_block}'.encode()
+    extra_args = ()
     if change == "arbitrary":
-        requested = "f" * 40
-    assert services.run("--publish", "--sdk-sha", requested) == int(change != "lock")
+        extra_args = ("--released-sdk-sha", "f" * 40)
+    elif explicit_tag:
+        extra_args = ("--released-sdk-sha", tagged)
+    assert services.run("--publish", *extra_args) == int(
+        change not in {"lock", "deleted-plugin-tests"}
+    )
     assert not services.writes
 
 
 def test_public_worker_fetches_only_the_pinned_wheel_of_a_complete_release(services):
     release, _ = sdk_registry.releases(
         {"yoao-sdk": "1.2.3", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
-        {"YOAO": SDK_SHA, "Plugin-SDK": PLUGIN_SHA},
+        {"YOAO": SDK_SHA},
     )
     name = "yoao_sdk-1.2.3.tar.gz"
     services.data[SDK_PYPI]["urls"].append(
@@ -618,7 +715,7 @@ def test_incomplete_sdist_requires_owner_recovery_without_redispatch(services, c
             }
         )
     assert services.run("--publish") == 1
-    assert not services.writes and PLUGIN not in services.reads
+    assert not services.writes and PLUGIN_PYPI not in services.reads
 
 
 @pytest.mark.parametrize(
@@ -634,7 +731,7 @@ def test_incomplete_sdist_requires_owner_recovery_without_redispatch(services, c
 def test_invalid_release_is_not_a_missing_release(services, bad_metadata):
     services.data[SDK_RELEASE].update(bad_metadata)
     assert services.run("--publish") == 1
-    assert not services.writes and PLUGIN not in services.reads
+    assert not services.writes and PLUGIN_PYPI not in services.reads
 
 
 @pytest.mark.parametrize(
@@ -663,7 +760,7 @@ def test_registry_and_checksum_disagreement_exposes_neither_wheel(services, fail
     elif failure == "redirect":
         services.data[FILES + PLUGIN_WHEEL] = 302
     elif failure == "duplicate":
-        services.data[PLUGIN_SUMS] += checksum(b"plugin", PLUGIN_WHEEL)
+        services.data[PLUGIN_SUMS] += checksum(services.plugin_bytes, PLUGIN_WHEEL)
     elif failure == "wheel-digest":
         wheel["digests"]["sha256"] = "0" * 64
     elif failure == "npm-url":
@@ -673,7 +770,7 @@ def test_registry_and_checksum_disagreement_exposes_neither_wheel(services, fail
     elif failure == "npm-body":
         services.data[TARBALL] = b"different"
     else:
-        services.data[PLUGIN_SUMS] = checksum(b"plugin", PLUGIN_WHEEL)
+        services.data[PLUGIN_SUMS] = checksum(services.plugin_bytes, PLUGIN_WHEEL)
     assert services.run("--publish") == 1
     assert not services.writes and not services.delays
     assert not list(services.wheels.iterdir())
@@ -708,20 +805,21 @@ def _step(workflow: dict, job_id: str, step_name: str) -> dict:
 def test_npm_manifest_allows_examples_and_matching_repository(services, case):
     tagged = "d" * 40
     services.data[PLUGIN_COMMIT] = tagged.encode()
-    services.data[f"{PLUGIN}/compare/{tagged}...{PLUGIN_SHA}?per_page=1"] = {
+    services.data[f"{SDK}/compare/{tagged}...{SDK_SHA}?per_page=1"] = {
         "merge_base_commit": {"sha": tagged}
     }
-    for sha in (PLUGIN_SHA, tagged):
-        services.data[f"{PLUGIN}/contents/packages?ref={sha}"] = [
-            {"name": "python", "type": "dir", "sha": "f" * 40},
+    for sha in (SDK_SHA, tagged):
+        services.data[f"{SDK}/contents/packages?ref={sha}"] = [
+            {"name": "python-sdk", "type": "dir", "sha": "9" * 40},
+            {"name": "plugin-sdk-python", "type": "dir", "sha": "f" * 40},
             {
-                "name": "js",
+                "name": "plugin-sdk-js",
                 "type": "dir",
                 "sha": "e" * 40 if sha == tagged else "f" * 40,
             },
         ]
     for tree in ("e" * 40, "f" * 40):
-        services.data[f"{PLUGIN}/git/trees/{tree}"] = {
+        services.data[f"{SDK}/git/trees/{tree}"] = {
             "sha": tree,
             "truncated": False,
             "tree": [
@@ -745,24 +843,24 @@ def test_npm_manifest_allows_examples_and_matching_repository(services, case):
     if case == "repo-match":
         manifest["repository"] = {
             "type": "git",
-            "url": "git+https://github.com/YOAO-Labs/Plugin-SDK.git",
-            "directory": "packages/js",
+            "url": "git+https://github.com/YOAO-Labs/YOAO.git",
+            "directory": "packages/plugin-sdk-js",
         }
     elif case == "repo-wrong-url":
-        manifest["repository"] = {
-            "type": "git",
-            "url": "git+https://github.com/YOAO-Labs/YOAO.git",
-            "directory": "packages/js",
-        }
-    elif case == "repo-wrong-dir":
         manifest["repository"] = {
             "type": "git",
             "url": "git+https://github.com/YOAO-Labs/Plugin-SDK.git",
             "directory": "packages/plugin-sdk-js",
         }
-    services.data[f"{PLUGIN}/contents/packages/js/package.json?ref={tagged}"] = (
-        json.dumps(manifest).encode()
-    )
+    elif case == "repo-wrong-dir":
+        manifest["repository"] = {
+            "type": "git",
+            "url": "git+https://github.com/YOAO-Labs/YOAO.git",
+            "directory": "packages/js",
+        }
+    services.data[
+        f"{SDK}/contents/packages/plugin-sdk-js/package.json?ref={tagged}"
+    ] = json.dumps(manifest).encode()
     expected = 0 if case in {"examples-allowed", "repo-match"} else 1
     assert services.run("--publish") == expected
     assert not services.writes
@@ -775,7 +873,6 @@ def test_monorepo_releases_use_yoao_paths_tags_and_plugin_publish_workflow(
     sdk_rel, plugin_rel = sdk_registry.releases(
         {"yoao-sdk": "1.2.3", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
         {"YOAO": SDK_SHA},
-        monorepo=True,
     )
     assert sdk_rel.repo == "YOAO-Labs/YOAO" and plugin_rel.repo == "YOAO-Labs/YOAO"
     assert sdk_rel.tag == "sdk-v1.2.3" and plugin_rel.tag == "plugin-sdk-v4.5.6"
@@ -787,28 +884,15 @@ def test_monorepo_releases_use_yoao_paths_tags_and_plugin_publish_workflow(
         ("@yoao/plugin-sdk", "packages/plugin-sdk-js"),
     )
 
-    mono_release = f"{SDK}/releases/tags/plugin-sdk-v4.5.6"
-    mono_ref = f"{SDK}/git/ref/tags/plugin-sdk-v4.5.6"
-    mono_commit = f"{SDK}/commits/refs/tags/plugin-sdk-v4.5.6"
-    mono_sums = f"{SDK}/releases/assets/30"
-    mono_dispatch = f"{SDK}/actions/workflows/plugin-publish.yml/dispatches"
-    services.runs[mono_dispatch] = 88011
-    services.data[mono_release] = release("plugin-sdk-v4.5.6", 30)
-    services.data[mono_ref] = {"object": {"type": "commit", "sha": SDK_SHA}}
-    services.data[mono_sums] = checksum(b"plugin", PLUGIN_WHEEL) + checksum(
-        b"npm", "yoao-plugin-sdk-4.5.6.tgz"
-    )
-
     if case == "dispatch":
-        services.data[mono_commit] = SDK_SHA.encode()
-        services.missing.update([mono_release, mono_ref, PLUGIN_PYPI, NPM])
+        services.missing.update([PLUGIN_RELEASE, PLUGIN_REF, PLUGIN_PYPI, NPM])
         wheel, proofs = sdk_registry.verified_release(plugin_rel, publish=True)
-        assert wheel == b"plugin"
+        assert wheel == services.plugin_bytes
         assert proofs["@yoao/plugin-sdk"]["tag"] == "plugin-sdk-v4.5.6"
         assert services.writes == [
             (
                 "dispatch",
-                mono_dispatch,
+                PLUGIN_DISPATCH,
                 {
                     "ref": "dev",
                     "return_run_details": True,
@@ -819,12 +903,12 @@ def test_monorepo_releases_use_yoao_paths_tags_and_plugin_publish_workflow(
                     },
                 },
             ),
-            ("watch", "YOAO-Labs/YOAO", 88011),
+            ("watch", "YOAO-Labs/YOAO", 72811),
         ]
         return
 
     tagged = "d" * 40
-    services.data[mono_commit] = tagged.encode()
+    services.data[PLUGIN_COMMIT] = tagged.encode()
     services.data[f"{SDK}/compare/{tagged}...{SDK_SHA}?per_page=1"] = {
         "merge_base_commit": {"sha": tagged}
     }
@@ -872,21 +956,29 @@ def test_monorepo_releases_use_yoao_paths_tags_and_plugin_publish_workflow(
     ] = json.dumps(manifest).encode()
     if case == "valid-test-change":
         wheel, proofs = sdk_registry.verified_release(plugin_rel)
-        assert wheel == b"plugin"
+        assert wheel == services.plugin_bytes
         assert proofs["yoao-plugin-sdk"]["sha"] == tagged
     else:
         with pytest.raises(RuntimeError, match="does not match"):
             sdk_registry.verified_release(plugin_rel)
 
 
-def test_plugin_publish_workflow_guards_pre_cutover_and_preserves_sdk_publish():
+def test_plugin_publish_workflow_enables_protected_production_and_preserves_sdk_publish():
     wf = _workflow(PLUGIN_PUBLISH_WORKFLOW)
     sdk_wf = _workflow(SDK_PUBLISH_WORKFLOW)
     assert wf["name"] == "Plugin SDK publish"
     assert sdk_wf["name"] == "SDK publish"
     triggers = wf[True]
-    assert list(triggers.keys()) == ["workflow_dispatch"]
-    assert wf["env"]["PLUGIN_PUBLISH_PRODUCTION_ENABLED"] == "false"
+    assert set(triggers.keys()) == {"push", "workflow_dispatch"}
+    assert triggers["push"]["tags"] == [
+        "plugin-sdk-v[0-9]+.[0-9]+.[0-9]+",
+        "plugin-sdk-v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+",
+    ]
+    assert wf["env"]["PLUGIN_PUBLISH_PRODUCTION_ENABLED"] == "true"
+
+    tag_guard = _step(wf, "build", "Verify protected tag belongs to the default branch")
+    assert "GITHUB_REF_PROTECTED" in tag_guard["run"]
+    assert "git merge-base --is-ancestor" in tag_guard["run"]
 
     jobs = wf["jobs"]
     assert jobs["publish-pypi"]["environment"]["name"] == "pypi"
@@ -1590,7 +1682,6 @@ def test_push_version_and_registry_reuse_share_published_content_rules(
     platform_rel, plugin_rel = sdk_registry.releases(
         {"yoao-sdk": "1.2.3", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
         {"YOAO": head_sha},
-        monorepo=True,
     )
     target_rel = platform_rel if is_platform_case else plugin_rel
     reuse_allowed = True
@@ -1609,7 +1700,6 @@ def test_platform_only_bump_and_refresh_only_reuse_when_plugin_tests_change(serv
     platform_rel, plugin_rel = sdk_registry.releases(
         {"yoao-sdk": "1.2.4", "yoao-plugin-sdk": "4.5.6", "@yoao/plugin-sdk": "4.5.6"},
         {"YOAO": head},
-        monorepo=True,
     )
     services.data[f"{SDK}/commits/refs/tags/plugin-sdk-v4.5.6"] = tagged.encode()
     services.data[f"{SDK}/compare/{tagged}...{head}?per_page=1"] = {

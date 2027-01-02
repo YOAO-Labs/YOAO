@@ -13,8 +13,20 @@ import zlib
 
 from packaging.version import Version
 
-from sdk_bundle import CODE, JS, MANIFEST, checkout_shas
-from sdk_integration import BRANCHES, commit_sha, digest
+from sdk_bundle import (
+    CODE,
+    JS,
+    MANIFEST,
+    checkout_shas,
+    plugin_python_versions,
+)
+from sdk_integration import (
+    BRANCHES,
+    POLICY_VERSION,
+    SCHEMA_VERSION,
+    commit_sha,
+    digest,
+)
 from sdk_registry import Missing, github
 from sdk_released import (
     PHASES,
@@ -40,11 +52,19 @@ def _suite(name, repo, python, node="", sources=None):
     return dict(id=name, repo=repo, python=python, node=node, sources=sources or [repo])
 
 
+PLUGIN_PYTHON_VERSIONS = tuple(
+    plugin_python_versions(Path(__file__).with_name("test-suites.json"))
+)
+
+
 CANDIDATE = [
     _suite("distributions", "YOAO", "3.11"),
     _suite("locks", "YOAO", "3.12", sources=CODE),
-    *[_suite(f"protocol-31{n}", "Plugin-SDK", f"3.1{n}") for n in range(3)],
-    _suite("javascript", "Plugin-SDK", "3.12", "20"),
+    *[
+        _suite("protocol-" + version.replace(".", ""), "YOAO", version)
+        for version in PLUGIN_PYTHON_VERSIONS
+    ],
+    _suite("javascript", "YOAO", "3.12", "20"),
     *[_suite(name, PLUGINS, version) for name, version in SUITES.items()],
     _suite("trainer-libreyolo-python312", PLUGINS, "3.12"),
     _suite("trainer-ultralytics-yolo-python312", PLUGINS, "3.12"),
@@ -213,12 +233,8 @@ def _read(artifact, path, packages=None):
         raw = archive.read(path)
         value = json.loads(raw, object_pairs_hook=_object)
         if packages is None:
-            for name in names - {path}:
-                if not (
-                    path.startswith("YOAO/YOAO/sdk-released/")
-                    and name.startswith("_temp/sdk-reports/")
-                ):
-                    raise ValueError("Unexpected SDK report")
+            if names != {path}:
+                raise ValueError("Unexpected SDK report")
             return value
         if names != {*packages, path} or sum(i.file_size for i in items) > 2 * limit:
             raise ValueError("Invalid SDK package set or size")
@@ -284,10 +300,6 @@ def _candidates(inputs, binding, artifacts):
 
 
 def _lock_paths(name):
-    if name == "distributions":
-        return {"YOAO/packages/python-sdk/uv.lock"}, {PLUGIN}
-    if name.startswith("protocol-"):
-        return {"Plugin-SDK/scripts/protocol-requirements.lock"}, {PLATFORM}
     trainer = name.startswith("trainer-")
     expected = {PLUGIN} if trainer else {PLATFORM, PLUGIN}
     filename = "scripts/plugin-sdk-requirements.lock" if trainer else PUBLIC
@@ -332,14 +344,14 @@ def _committed(inputs, key, expected):
     return sha256(content).hexdigest(), pins
 
 
-def _released(inputs, binding, artifacts, packages):
+def _released(inputs, binding, artifacts):
     cache = {}
     versions = {}
     for suite in RELEASED:
         name = suite["id"]
         row = _read(
             artifacts[f"sdk-released-{binding['attempt']}-{name}"],
-            f"YOAO/YOAO/sdk-released/{name}.json",
+            f"{name}.json",
         )
         identity = _identity(inputs, binding, suite)
         expected = {**identity, "phases": dict.fromkeys(PHASES, "success"), "locks": {}}
@@ -368,21 +380,6 @@ def _released(inputs, binding, artifacts, packages):
         else:
             expected["pins"] = pins
             versions[name] = {pkg: pin["version"] for pkg, pin in pins.items()}
-        if name == "distributions" or name.startswith("protocol-"):
-            package = PLATFORM if name == "distributions" else PLUGIN
-            sums = row["provider"]["sha256"]
-            if sums.keys() != {
-                file for file, pkg in packages.items() if pkg == package
-            } or not all(
-                re.fullmatch("[0-9a-f]{64}", value) for value in sums.values()
-            ):
-                raise ValueError("Invalid Released provider hashes")
-            expected["provider"] = {
-                "package": package,
-                "version": inputs["versions"][package],
-                "source": identity["checkouts"][suite["repo"]],
-                "sha256": sums,
-            }
         if row != expected:
             raise ValueError(f"Invalid Released SDK receipt: {name}")
     return versions
@@ -393,6 +390,11 @@ def inspect_run(inputs, run_id, attempt) -> dict[str, dict[str, str]]:
     try:
         url = f"{REPO}/actions/runs/{_id(run_id)}"
         sha = commit_sha(inputs["coordinator_sha"])
+        _require(
+            inputs,
+            schema_version=SCHEMA_VERSION,
+            policy_version=POLICY_VERSION,
+        )
         _require(inputs["repositories"]["YOAO"], base_ref="dev", base_sha=sha)
         expected = dict(
             id=run_id,
@@ -418,16 +420,14 @@ def inspect_run(inputs, run_id, attempt) -> dict[str, dict[str, str]]:
             raise ValueError("SDK snapshot mismatch")
         binding = {
             "root": inputs["root"],
-            "schema_version": 1,
+            "schema_version": SCHEMA_VERSION,
             "integration_digest": checksum,
             "run_id": str(run_id),
             "attempt": attempt,
             "workflow": f"{REPO}/{WORKFLOW}@refs/heads/dev",
         }
-        packages = _candidates(inputs, {**binding, "track": "candidate"}, artifacts)
-        versions = _released(
-            inputs, {**binding, "track": "released"}, artifacts, packages
-        )
+        _candidates(inputs, {**binding, "track": "candidate"}, artifacts)
+        versions = _released(inputs, {**binding, "track": "released"}, artifacts)
         _require(github(url), **expected)
         _require(github(f"{REPO}/git/ref/heads/dev")["object"], type="commit", sha=sha)
         return versions

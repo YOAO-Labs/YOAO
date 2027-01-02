@@ -5,7 +5,7 @@
 ## 关联
 
 <!-- Issue / Bug ID / Plan 文件路径，例如：B-12、docs/plans/archive/2026-05-08-xxx.md -->
-<!-- SDK 跨仓联测（可选）：按 docs/ci/sdk-integration.md「SDK 联测快照」添加唯一的 yaml 围栏，填写 sdk-integration.id 和可选的 repositories。只填配套 PR 号，不填 SHA。 -->
+<!-- SDK 跨仓联测（可选，仅在下游 YOAO-Plugins 或 YOAO-Docs 需同步适配未发布契约时填写；纯主仓 SDK 改动由原生 CI 验证）：按 docs/ci/sdk-integration.md「SDK 联测快照」添加唯一的 yaml 围栏，填写 sdk-integration.id 和可选的 repositories（仅 YOAO-Plugins / YOAO-Docs）。只填配套 PR 号，不填 SHA。 -->
 
 ## 文档影响清单（AGENTS.md）
 

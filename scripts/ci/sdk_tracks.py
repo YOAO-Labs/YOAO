@@ -1,7 +1,6 @@
 """Run the committed SDK dependency track without any candidate artifacts."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,6 @@ import tempfile
 
 from sdk_released import (
     PHASES,
-    PLATFORM,
     PLUGIN,
     PLUGINS,
     isolated_env,
@@ -22,10 +20,13 @@ from sdk_released import (
 
 def matrix(suites):
     jobs = [
-        s for s in suites if s["id"] not in {"documentation", "locks", "javascript"}
+        s
+        for s in suites
+        if s["id"] not in {"documentation", "locks", "javascript", "distributions"}
+        and not s["id"].startswith("protocol-")
     ]
     for name in ("public-python", "public-javascript", "attribute-qc"):
-        sources = [PLUGINS] if name == "attribute-qc" else ["Plugin-SDK", PLUGINS]
+        sources = [PLUGINS] if name == "attribute-qc" else ["YOAO", PLUGINS]
         jobs.append(
             {
                 "id": name,
@@ -77,36 +78,11 @@ def run(workspace, snapshot, suite, output):
             if name == "public-javascript":
                 args.append(pins[PLUGIN]["version"])
             env = isolated_env(work)
-            reports = Path(os.environ["RUNNER_TEMP"]) / "sdk-reports"
-            env["SDK_REPORTS"] = str(reports)
             result = subprocess.run(args, cwd=workspace, env=env)
             record["phases"] = phase_results(log, result.returncode)
             verify_sources(workspace, inputs, suite["sources"])
             if (locks, pins) != locked_inputs(workspace, name):
                 raise ValueError("SDK dependencies changed during validation")
-            if name == "distributions" or name.startswith("protocol-"):
-                platform = name == "distributions"
-                directory = reports if platform else work / "provider"
-                sums = directory / "distributions.sha256"
-                if platform and sums.exists():
-                    files = {
-                        line.split()[1]: line.split()[0]
-                        for line in sums.read_text().splitlines()
-                    }
-                else:
-                    files = {
-                        file.name: hashlib.sha256(file.read_bytes()).hexdigest()
-                        for file in directory.glob("*.whl")
-                    }
-                if not result.returncode and not files:
-                    raise ValueError("Missing provider package evidence")
-                package = PLATFORM if platform else PLUGIN
-                record["provider"] = {
-                    "package": package,
-                    "version": inputs["versions"][package],
-                    "source": shas[suite["repo"]],
-                    "sha256": files,
-                }
             if name == "public-javascript" and (work / "package-lock.json").exists():
                 package = json.loads((work / "package-lock.json").read_bytes())[
                     "packages"

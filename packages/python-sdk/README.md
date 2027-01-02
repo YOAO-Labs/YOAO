@@ -397,13 +397,14 @@ yoao --error-format json learning runs create --project "$PROJECT_ID" --body - -
 
 ## 测试
 
-从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本会构建当前 `yoao-sdk` sdist/wheel，并安装 `packages/python-sdk/uv.lock` 锁定的 `yoao-plugin-sdk` 运行时验证跨包兼容性。
+从平台仓库根目录使用 Python 3.11 和 `uv` 运行与 CI 相同的发行物检查。脚本会从当前检出分别构建 `yoao-sdk` 与 `yoao-plugin-sdk` 发行包并在仓外隔离环境验证跨包兼容性：
 
 ```bash
 python3.11 scripts/ci/test-sdk-distributions.py "$(mktemp -d)/sdk-reports"
+python3.11 scripts/ci/test-sdk-distributions.py --plugin-sdk --target-python 3.12 --run-js "$(mktemp -d)/sdk-reports"
 ```
 
-核心安装直接使用 sdist，不装 CLI 依赖也能离线查询能力；完整测试使用从该 sdist 构建的非 editable wheel。可携带用例和冻结 JSON 夹具取自源码包，在仓库外执行。仓内用例检查 OpenAPI 快照，分发用例验证安装包能读取固定插件 wheel 生成的生命周期证据。报告目录含各自的 JUnit、仓内收集清单和制品 SHA-256。
+核心安装直接使用 sdist，不装 CLI 依赖也能离线查询能力；完整测试使用从该 sdist 构建的非 editable wheel。可携带用例和冻结 JSON 夹具取自源码包，在仓库外执行。仓内用例检查 OpenAPI 快照，分发用例验证安装包能读取同仓插件 wheel 生成的生命周期证据；`--plugin-sdk` 同步构建并仓外离线验证 `yoao-plugin-sdk`、`@yoao/plugin-sdk` 及干净作者快速开始路径。报告目录含各自的 JUnit、仓内收集清单和制品 SHA-256。
 
 ## 更多文档
 

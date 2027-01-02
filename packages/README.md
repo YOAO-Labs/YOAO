@@ -22,4 +22,4 @@
 ## 3. 共享配置
 
 - `packages/ruff.toml`：共享内部包使用的 Ruff 配置入口（继承仓库根配置）。
-- 现行四仓切流完成前，`packages/python-sdk/pyproject.toml` 与 `packages/python-sdk/uv.lock` 暂保留 PyPI `yoao-plugin-sdk` 正式锁供既有轨道验证；同仓制品联测通过 `CI / Plugin SDK` 并行运行。
+- `packages/python-sdk`、`packages/plugin-sdk-python` 与 `packages/plugin-sdk-js` 在同一提交上直接由原生 `CI / Python SDK`、`CI / Plugin SDK 3.10|3.11|3.12` 与 `scripts/checks/check_plugin_sdk_contracts.py` 完成离线仓外分发验证与跨语言契约核对，不再在主仓 `uv.lock` 中保留外部 `yoao-plugin-sdk` 测试锁。

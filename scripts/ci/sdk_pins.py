@@ -116,11 +116,7 @@ def uv_sources(project: dict) -> dict:
 def pyproject(path: Path, pins: tuple[Pin, ...]) -> str:
     text = path.read_text(encoding="utf-8")
     project = tomllib.loads(text)
-    dependencies = (
-        project["dependency-groups"]["plugin-tests"]
-        if project["project"]["name"] == SDK
-        else project["project"]["dependencies"]
-    )
+    dependencies = project["project"]["dependencies"]
     pending = {pin.name: pin for pin in pins}
     for i, dependency in enumerate(dependencies):
         req = Requirement(dependency)
@@ -167,15 +163,19 @@ def pyproject(path: Path, pins: tuple[Pin, ...]) -> str:
 
 
 def verify_wheel(path: Path, package: dict, pin: Pin) -> None:
-    expected_source = (
-        {"path": str(pin.wheel)}
-        if pin.preview
-        else {"registry": "https://pypi.org/simple"}
-    )
-    if (
-        package.get("version") != str(pin.version)
-        or package["source"] != expected_source
-    ):
+    if package.get("version") != str(pin.version):
+        raise ValueError(f"{path}: unexpected version or source for {pin.name}")
+    source = package.get("source")
+    if pin.preview:
+        raw_path = source.get("path") if isinstance(source, dict) else None
+        if (
+            not isinstance(source, dict)
+            or source.keys() != {"path"}
+            or not isinstance(raw_path, str)
+            or (path.parent / raw_path).resolve() != pin.wheel.resolve()
+        ):
+            raise ValueError(f"{path}: unexpected version or source for {pin.name}")
+    elif source != {"registry": "https://pypi.org/simple"}:
         raise ValueError(f"{path}: unexpected version or source for {pin.name}")
     wheels = package.get("wheels", [])
     if len(wheels) != 1 or wheels[0].get("hash") != f"sha256:{pin.digest}":
@@ -224,9 +224,7 @@ def wait_for_public_wheels(requirements_file: Path) -> None:
     subprocess.run(command, check=True)
 
 
-def lock_project(
-    root: Path, pins: tuple[Pin, ...], plugin_tests: Pin | None = None
-) -> None:
+def lock_project(root: Path, pins: tuple[Pin, ...]) -> None:
     path = root / "uv.lock"
     expected = {pin.name: pin for pin in pins}
     for package in packages(path):
@@ -242,27 +240,11 @@ def lock_project(
         for dep in metadata.get("requires-dist", []):
             if dep["name"] in {SDK, PLUGIN_SDK} and "url" in dep:
                 raise ValueError(f"{path}: remaining direct URL for {dep['name']}")
-        if name == SDK and plugin_tests:
-            group = metadata.get("requires-dev", {}).get("plugin-tests", [])
-            tests = [dep for dep in group if dep["name"] == PLUGIN_SDK]
-            source = (
-                ("path", str(plugin_tests.wheel))
-                if plugin_tests.preview
-                else ("specifier", f"=={plugin_tests.version}")
-            )
-            if (
-                "editable" not in package["source"]
-                or len(tests) != 1
-                or source not in tests[0].items()
-                or "url" in tests[0]
-            ):
-                raise ValueError(f"{path}: expected updated plugin-tests requirement")
-            plugin_tests = None
-        elif name in {SDK, PLUGIN_SDK}:
+        if name in {SDK, PLUGIN_SDK}:
             if name not in expected:
                 raise ValueError(f"{path}: unexpected or repeated package {name}")
             verify_wheel(path, package, expected.pop(name))
-    if expected or plugin_tests:
+    if expected:
         raise ValueError(f"{path}: missing required SDK packages")
 
 
@@ -290,13 +272,10 @@ def update_manifest(root: Path) -> None:
     write_changed(path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
 
 
-def update(
-    platform: Path, plugin_sdk: Path, plugins: Path, wheels: Path, preview: bool
-) -> None:
+def update(plugins: Path, wheels: Path, preview: bool) -> None:
     pins = read_pins(wheels, preview)
     sdk, plugin = pins[SDK], pins[PLUGIN_SDK]
-    sdk_root = platform / "packages/python-sdk"
-    projects = {sdk_root: (plugin,)}
+    projects: dict[Path, tuple[Pin, ...]] = {}
     for kind, selected in (("inference", (plugin, sdk)), ("trainer", (plugin,))):
         paths = sorted((plugins / "plugins" / kind).glob("*/pyproject.toml"))
         if not paths:
@@ -310,7 +289,6 @@ def update(
     for path, selected in (
         (first_party, (plugin, sdk)),
         (plugins / "scripts/plugin-sdk-requirements.lock", (plugin,)),
-        (plugin_sdk / "scripts/protocol-requirements.lock", (sdk,)),
     ):
         updates[path] = requirements(path, selected)
     for path, text in updates.items():
@@ -318,11 +296,9 @@ def update(
     if not preview:
         wait_for_public_wheels(first_party)
     for root, selected in projects.items():
-        lock_project(root, selected, plugin if root == sdk_root else None)
+        lock_project(root, selected)
         if root.parent.name == "trainer":
             update_manifest(root)
-    for app in ("api", "inference", "training-executor"):
-        lock_project(platform / "apps" / app, (), plugin)
     for action in ("--write", "--check"):
         subprocess.run(
             [sys.executable, "scripts/validate-catalog.py", action],
@@ -333,9 +309,9 @@ def update(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Update SDK consumers in disposable checkouts."
+        description="Update YOAO-Plugins SDK locks in a disposable checkout."
     )
-    for arg in ("--platform", "--plugin-sdk", "--plugins", "--wheels"):
+    for arg in ("--plugins", "--wheels"):
         parser.add_argument(arg, type=Path, required=True)
     parser.add_argument(
         "--preview", action="store_true", help="Use local wheels instead of PyPI."

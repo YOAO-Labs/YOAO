@@ -42,13 +42,6 @@ runs:
         path: frozen/YOAO
         persist-credentials: false
     - uses: actions/checkout@v4
-      if: contains(fromJSON(inputs.sources), 'Plugin-SDK')
-      with:
-        repository: YOAO-Labs/Plugin-SDK
-        ref: ${{ steps.refs.outputs.Plugin-SDK }}
-        path: frozen/Plugin-SDK
-        persist-credentials: false
-    - uses: actions/checkout@v4
       if: contains(fromJSON(inputs.sources), 'YOAO-Plugins')
       with:
         repository: YOAO-Labs/YOAO-Plugins

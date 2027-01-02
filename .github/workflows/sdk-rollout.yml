@@ -13,17 +13,14 @@ on:
       root:
         description: Registered YOAO group number for an approved publish or refresh
         type: string
-      plugin_sha:
-        description: Preview only, paired Plugin-SDK commit (default main)
-        type: string
       plugins_sha:
         description: Preview only, paired YOAO-Plugins commit (default main)
         type: string
       released_sdk_sha:
-        description: Original YOAO commit for an already published SDK (default current commit)
+        description: Original YOAO commit for an already published platform SDK (default current commit)
         type: string
       released_plugin_sha:
-        description: Original Plugin-SDK commit for an already published SDK (default current main)
+        description: Original YOAO commit for an already published plugin SDK (default current commit)
         type: string
 
 permissions:
@@ -41,7 +38,6 @@ jobs:
     outputs:
       sdk-version: ${{ steps.check.outputs.sdk-version }}
       plugin-version: ${{ steps.check.outputs.plugin-version }}
-      plugin-sha: ${{ steps.check.outputs.plugin-sha }}
       plugins-sha: ${{ steps.check.outputs.plugins-sha }}
     steps:
       - name: Validate requested snapshots
@@ -49,13 +45,12 @@ jobs:
           MODE: ${{ inputs.mode }}
           ROOT: ${{ inputs.root }}
           ENABLED: ${{ vars.SDK_GATE_ENABLED }}
-          PLUGIN: ${{ inputs.plugin_sha }}
           PLUGINS: ${{ inputs.plugins_sha }}
           RELEASED_SDK: ${{ inputs.released_sdk_sha }}
           RELEASED_PLUGIN: ${{ inputs.released_plugin_sha }}
         run: |
           set -euo pipefail
-          for sha in "$PLUGIN" "$PLUGINS" "$RELEASED_SDK" "$RELEASED_PLUGIN"; do
+          for sha in "$PLUGINS" "$RELEASED_SDK" "$RELEASED_PLUGIN"; do
             [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected a full commit SHA'; exit 1; }
           done
           if [[ -n "$ROOT" ]]; then
@@ -67,7 +62,7 @@ jobs:
             }
           fi
           if [[ "$MODE" != preview ]]; then
-            [[ "$GITHUB_REF" == refs/heads/dev && "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO && -z "$PLUGIN$PLUGINS" ]] || {
+            [[ "$GITHUB_REF" == refs/heads/dev && "$GITHUB_REPOSITORY" == YOAO-Labs/YOAO && -z "$PLUGINS" ]] || {
               echo 'Publish and refresh require YOAO dev and default downstream branches'; exit 1;
             }
           fi
@@ -79,7 +74,6 @@ jobs:
         uses: ./YOAO/.github/actions/stage-sdk
         with:
           preview: "true"
-          plugin-sha: ${{ inputs.plugin_sha }}
           plugins-sha: ${{ inputs.plugins_sha }}
       - uses: actions/upload-artifact@v4
         if: inputs.mode == 'preview'
@@ -114,7 +108,7 @@ jobs:
           app-id: ${{ vars.SDK_GATE_APP_ID }}
           private-key: ${{ secrets.SDK_GATE_PRIVATE_KEY }}
           owner: YOAO-Labs
-          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          repositories: YOAO,YOAO-Plugins,YOAO-Docs
           permission-contents: read
           permission-actions: read
           permission-checks: read
@@ -130,7 +124,6 @@ jobs:
           MODE: ${{ inputs.mode }}
           SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
           PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
-          PLUGIN_SHA: ${{ needs.preview.outputs.plugin-sha }}
           PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
         run: |
           uv run --no-project --with PyYAML==6.0.3 --with packaging==25.0 python scripts/ci/sdk_handoff.py \
@@ -170,7 +163,6 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v6
-        if: inputs.root != ''
         with:
           version: "0.11.29"
           enable-cache: false
@@ -187,7 +179,7 @@ jobs:
           app-id: ${{ vars.SDK_ROLLOUT_READER_APP_ID }}
           private-key: ${{ secrets.SDK_ROLLOUT_READER_PRIVATE_KEY }}
           owner: YOAO-Labs
-          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          repositories: YOAO,YOAO-Plugins,YOAO-Docs
           permission-contents: read
           permission-actions: read
           permission-checks: read
@@ -200,7 +192,7 @@ jobs:
           app-id: ${{ vars.SDK_AUTOMATION_APP_ID }}
           private-key: ${{ secrets.SDK_AUTOMATION_PRIVATE_KEY }}
           owner: YOAO-Labs
-          repositories: YOAO,Plugin-SDK
+          repositories: YOAO
           permission-contents: read
           permission-checks: read
           permission-actions: ${{ inputs.mode == 'publish' && 'write' || 'read' }}
@@ -213,21 +205,28 @@ jobs:
           MODE: ${{ inputs.mode }}
           SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
           PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
-          SDK_SHA: ${{ inputs.released_sdk_sha || github.sha }}
-          PLUGIN_SHA: ${{ inputs.released_plugin_sha || needs.preview.outputs.plugin-sha }}
+          SDK_SHA: ${{ github.sha }}
+          RELEASED_SDK_SHA: ${{ inputs.released_sdk_sha }}
+          RELEASED_PLUGIN_SHA: ${{ inputs.released_plugin_sha }}
         run: |
           set -euo pipefail
           args=()
           if [[ "$MODE" == publish ]]; then
             args+=(--publish)
           fi
-          runner=(python)
+          if [[ -n "$RELEASED_SDK_SHA" ]]; then
+            args+=(--released-sdk-sha "$RELEASED_SDK_SHA")
+          fi
+          if [[ -n "$RELEASED_PLUGIN_SHA" ]]; then
+            args+=(--released-plugin-sha "$RELEASED_PLUGIN_SHA")
+          fi
+          runner=(uv run --no-project --with packaging==25.0 python)
           if [[ -n "$ROOT" ]]; then
             runner=(uv run --no-project --with PyYAML==6.0.3 --with packaging==25.0 python)
             args+=(--handoff "$RUNNER_TEMP/approved/handoff.json" --receipt "$RUNNER_TEMP/public.json")
           fi
           "${runner[@]}" scripts/ci/sdk_registry.py --sdk-version "$SDK_VERSION" --plugin-version "$PLUGIN_VERSION" \
-            --sdk-sha "$SDK_SHA" --plugin-sha "$PLUGIN_SHA" --wheels "$RUNNER_TEMP/sdk-wheels" "${args[@]}"
+            --sdk-sha "$SDK_SHA" --wheels "$RUNNER_TEMP/sdk-wheels" "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: inputs.root != ''
         id: hashes
@@ -264,7 +263,6 @@ jobs:
       - uses: ./YOAO/.github/actions/stage-sdk
         with:
           preview: "false"
-          plugin-sha: ${{ needs.preview.outputs.plugin-sha }}
           plugins-sha: ${{ needs.preview.outputs.plugins-sha }}
       - name: Collect approved lock changes
         run: python YOAO/scripts/ci/sdk_pr.py --collect . --updates "$RUNNER_TEMP/updates"
@@ -292,7 +290,6 @@ jobs:
       SDK_VERSION: ${{ needs.preview.outputs.sdk-version }}
       PLUGIN_VERSION: ${{ needs.preview.outputs.plugin-version }}
       SDK_SHA: ${{ github.sha }}
-      PLUGIN_SHA: ${{ needs.preview.outputs.plugin-sha }}
       PLUGINS_SHA: ${{ needs.preview.outputs.plugins-sha }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -324,7 +321,7 @@ jobs:
           app-id: ${{ vars.SDK_ROLLOUT_READER_APP_ID }}
           private-key: ${{ secrets.SDK_ROLLOUT_READER_PRIVATE_KEY }}
           owner: YOAO-Labs
-          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          repositories: YOAO,YOAO-Plugins,YOAO-Docs
           permission-contents: read
           permission-actions: read
           permission-checks: read
@@ -344,7 +341,7 @@ jobs:
           app-id: ${{ vars.SDK_AUTOMATION_APP_ID }}
           private-key: ${{ secrets.SDK_AUTOMATION_PRIVATE_KEY }}
           owner: YOAO-Labs
-          repositories: YOAO,Plugin-SDK,YOAO-Plugins
+          repositories: YOAO-Plugins
           permission-contents: write
           permission-pull-requests: write
       - name: Propose verified updates without merging

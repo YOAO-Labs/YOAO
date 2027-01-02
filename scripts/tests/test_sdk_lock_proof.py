@@ -11,7 +11,7 @@ from test_sdk_pr import (
     DOCKERFILE,
     LOCK,
     MANIFEST,
-    PROTOCOL,
+    PLUGIN_LOCK,
     VERSIONS,
     Repositories,
     digest,
@@ -28,10 +28,13 @@ def repos(monkeypatch):
 
 def proposals(repos, **changes):
     receipts = {
-        repo: sdk_pr.propose(
-            repo, BASES[repo], changes.get(repo, {}), VERSIONS.copy(), root=123
+        "YOAO-Plugins": sdk_pr.propose(
+            "YOAO-Plugins",
+            BASES["YOAO-Plugins"],
+            changes.get("YOAO-Plugins", {}),
+            VERSIONS.copy(),
+            root=123,
         )
-        for repo in ("YOAO", "Plugin-SDK", "YOAO-Plugins")
     }
     repos.writes.clear()
     return receipts
@@ -53,19 +56,19 @@ def advance(repos, repo, sha, *, merge=False):
 def test_all_current_proves_actual_files_again_after_unrelated_push(repos):
     updates = proposals(repos)
     assert proof.members(updates, VERSIONS) == {}
-    advance(repos, "YOAO", "a" * 40)
+    advance(repos, "YOAO-Plugins", "a" * 40)
     repos.files["a" * 40]["README.md"] = "unrelated"
     result = proof.verify(updates, VERSIONS, repos.bases)
-    assert result.keys() == {"YOAO", "Plugin-SDK", "YOAO-Plugins"}
-    assert result["YOAO"] == {
-        "base_ref": "dev",
+    assert result.keys() == {"YOAO-Plugins"}
+    assert result["YOAO-Plugins"] == {
+        "base_ref": "main",
         "base_sha": "a" * 40,
         "pr": None,
         "checkout_sha": "a" * 40,
         "head_sha": "a" * 40,
         "merge_sha": None,
     }
-    repos.files["a" * 40]["apps/training-executor/uv.lock"] = "drift"
+    repos.files["a" * 40][PLUGIN_LOCK] = "drift"
     with pytest.raises(ValueError, match="default branch"):
         proof.verify(updates, VERSIONS, repos.bases)
     assert repos.writes == []
@@ -89,16 +92,17 @@ def test_all_current_proves_actual_files_again_after_unrelated_push(repos):
     ],
 )
 def test_schema_cannot_hide_or_substitute_an_approved_member(repos, change):
-    updates = proposals(repos, **{"Plugin-SDK": {PROTOCOL: "new"}})
-    proposed = updates["Plugin-SDK"]
+    updates = proposals(repos, **{"YOAO-Plugins": {PLUGIN_LOCK: "new"}})
+    proposed = updates["YOAO-Plugins"]
     if change == "missing":
-        del updates["YOAO"]
+        del updates["YOAO-Plugins"]
     elif change == "partial":
-        del updates["YOAO"]["files"]["packages/python-sdk/pyproject.toml"]
+        updates = proposals(repos)
+        del updates["YOAO-Plugins"]["files"][PLUGIN_LOCK]
     elif change == "empty":
         proposed["files"] = {}
     elif change == "docs":
-        updates["YOAO-Docs"] = updates["YOAO"]
+        updates["YOAO-Docs"] = proposed
     elif change == "version":
         proposed["versions"]["@yoao/plugin-sdk"] = "2.0.0"
     elif change == "status":
@@ -112,7 +116,7 @@ def test_schema_cannot_hide_or_substitute_an_approved_member(repos, change):
     elif change == "path":
         proposed["files"]["../uv.lock"] = "a" * 64
     elif change == "hash":
-        proposed["files"][PROTOCOL] = "a" * 40
+        proposed["files"][PLUGIN_LOCK] = "a" * 40
     elif change == "extra":
         proposed["approved"] = True
     with pytest.raises(ValueError):
@@ -120,12 +124,12 @@ def test_schema_cannot_hide_or_substitute_an_approved_member(repos, change):
 
 
 def test_open_update_retains_exact_head_then_squash_uses_live_default(repos):
-    updates = proposals(repos, **{"Plugin-SDK": {PROTOCOL: "new"}})
-    head = repos.branches["Plugin-SDK"]
-    assert proof.members(updates, VERSIONS) == {"Plugin-SDK": 21}
-    advance(repos, "Plugin-SDK", "a" * 40)
+    updates = proposals(repos, **{"YOAO-Plugins": {PLUGIN_LOCK: "new"}})
+    head = repos.branches["YOAO-Plugins"]
+    assert proof.members(updates, VERSIONS) == {"YOAO-Plugins": 21}
+    advance(repos, "YOAO-Plugins", "a" * 40)
     result = proof.verify(updates, VERSIONS, repos.bases, root=123)
-    assert result["Plugin-SDK"] == {
+    assert result["YOAO-Plugins"] == {
         "base_ref": "main",
         "base_sha": "a" * 40,
         "pr": 21,
@@ -133,14 +137,14 @@ def test_open_update_retains_exact_head_then_squash_uses_live_default(repos):
         "head_sha": head,
         "merge_sha": None,
     }
-    advance(repos, "Plugin-SDK", "b" * 40, merge=True)
-    repos.comparisons[f"compare/{BASES['Plugin-SDK']}...{'b' * 40}?per_page=1"] = BASES[
-        "Plugin-SDK"
-    ]
-    advance(repos, "Plugin-SDK", "c" * 40)
-    merged = proof.verify(updates, VERSIONS, repos.bases, root=123)["Plugin-SDK"]
+    advance(repos, "YOAO-Plugins", "b" * 40, merge=True)
+    repos.comparisons[f"compare/{BASES['YOAO-Plugins']}...{'b' * 40}?per_page=1"] = (
+        BASES["YOAO-Plugins"]
+    )
+    advance(repos, "YOAO-Plugins", "c" * 40)
+    merged = proof.verify(updates, VERSIONS, repos.bases, root=123)["YOAO-Plugins"]
     assert merged == {
-        **result["Plugin-SDK"],
+        **result["YOAO-Plugins"],
         "merge_sha": "b" * 40,
         "base_sha": "c" * 40,
         "checkout_sha": "c" * 40,
@@ -166,9 +170,9 @@ def test_open_update_retains_exact_head_then_squash_uses_live_default(repos):
     ],
 )
 def test_open_pr_identity_or_unapproved_diff_blocks_adoption(repos, change):
-    repo = "YOAO"
-    path = "apps/api/uv.lock"
-    updates = proposals(repos, YOAO={path: "updated"})
+    repo = "YOAO-Plugins"
+    path = PLUGIN_LOCK
+    updates = proposals(repos, **{repo: {path: "updated"}})
     pull = repos.pulls[repo]
     head = repos.branches[repo]
     if change == "closed":
@@ -178,9 +182,9 @@ def test_open_pr_identity_or_unapproved_diff_blocks_adoption(repos, change):
     elif change == "parent":
         repos.commits[head]["parents"].append({"sha": "e" * 40})
     elif change == "fork":
-        pull["head"]["repo"] = {"full_name": "elsewhere/YOAO"}
+        pull["head"]["repo"] = {"full_name": "elsewhere/YOAO-Plugins"}
     elif change == "target":
-        pull["base"]["ref"] = "main"
+        pull["base"]["ref"] = "dev"
     elif change == "root":
         pull["body"] = ""
     elif change == "head":
@@ -188,9 +192,9 @@ def test_open_pr_identity_or_unapproved_diff_blocks_adoption(repos, change):
     elif change == "number":
         pull["number"] = 20
     elif change == "diff":
-        repos.files[head][".github/workflows/ci.yml"] = "unapproved"
+        repos.files[head][".github/workflows/plugin-python.yml"] = "unapproved"
     elif change == "omitted":
-        repos.files[head]["apps/inference/uv.lock"] = "not in receipt"
+        repos.files[head]["catalog-index.json"] = "not in receipt"
     elif change == "mode":
         repos.modes[repos.commits[head]["tree"]["sha"], path] = "120000"
     elif change == "content":
@@ -204,8 +208,8 @@ def test_open_pr_identity_or_unapproved_diff_blocks_adoption(repos, change):
 def test_merged_history_must_include_approved_base_and_preserve_landed_files(
     repos, change
 ):
-    repo = "Plugin-SDK"
-    updates = proposals(repos, **{repo: {PROTOCOL: "updated"}})
+    repo = "YOAO-Plugins"
+    updates = proposals(repos, **{repo: {PLUGIN_LOCK: "updated"}})
     advance(repos, repo, "a" * 40, merge=True)
     advance(repos, repo, "b" * 40)
     baselines = repos.bases.copy()
@@ -214,9 +218,9 @@ def test_merged_history_must_include_approved_base_and_preserve_landed_files(
     elif change == "merge":
         repos.comparisons[f"compare/{'a' * 40}...{'b' * 40}?per_page=1"] = "f" * 40
     elif change == "later":
-        repos.files["b" * 40][PROTOCOL] = "reverted"
+        repos.files["b" * 40][PLUGIN_LOCK] = "reverted"
     elif change == "squash":
-        repos.files["a" * 40][PROTOCOL] = "conflict edit"
+        repos.files["a" * 40][PLUGIN_LOCK] = "conflict edit"
     elif change == "stale":
         repos.bases[repo] = "c" * 40
     with pytest.raises(ValueError):
@@ -405,10 +409,9 @@ def test_approved_hash_alone_cannot_authorize_dockerfile_instructions(repos):
         repos,
         **{
             repo: {MANIFEST: manifest("new"), LOCK: "new"},
-            "Plugin-SDK": {PROTOCOL: "new"},
         },
     )
-    assert proof.members(updates, VERSIONS) == {"Plugin-SDK": 21, "YOAO-Plugins": 21}
+    assert proof.members(updates, VERSIONS) == {"YOAO-Plugins": 21}
     proof.verify(updates, VERSIONS, repos.bases, root=123)
     head = repos.branches[repo]
     repos.files[head][DOCKERFILE] += "RUN unauthorised\n"

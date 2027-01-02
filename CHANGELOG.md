@@ -50,6 +50,12 @@ docs/changelogs/<major>.<minor>.x.md。
 
 ## [Unreleased]
 
+### Changed
+
+- 插件开发包 `yoao-plugin-sdk`（Python）与 `@yoao/plugin-sdk`（JavaScript/TypeScript）迁回主仓 `packages/plugin-sdk-python` 与 `packages/plugin-sdk-js`，保留原有包名、模块路径、CLI 入口与 PyPI/npm 独立语义化版本分发（主仓标签 `plugin-sdk-v<X.Y.Z>`，与 `yoao-sdk` 的 `sdk-v<X.Y.Z>` 及平台版本各自独立）。
+- `@yoao/plugin-sdk` 新增零 Node 依赖的浏览器安全子入口 `@yoao/plugin-sdk/contracts`，前端工作台与主题宿主直接复用同仓契约；Python 与 JS 插件 SDK 同步补齐 `workbench` 扩展点与目标设备校验（`cpu`、`cuda`、`mps`），并由共享跨语言契约检查与原生 CI 矩阵保障一致性。
+- SDK 跨仓联测、门禁与发布流程切换为以 `YOAO` 为唯一提供方的三仓协同（`YOAO`、`YOAO-Plugins`、`YOAO-Docs`），纯主仓 SDK 改动由原生 CI 直接验证，正式依赖更新 PR 仅面向 `YOAO-Plugins`；移除主仓 `packages/python-sdk` 对外部 `yoao-plugin-sdk` 的旧测试锁依赖。
+
 ### Added
 
 - 受管推理插件支持在图片标注和审核时叠加只读热图。安装时会告知插件后端需要接收原图；打开面板不会发图，只有用户点击工作台上标明目标模型的「分析当前图片」按钮后才会发送。在画布底部可一键切换原图、增强画面和热图，保留标注与滤镜设置。切换、调色和调整透明度无需重新推理。换图、换模型、关闭面板或检测到撤权时清除热图，不生成标注、预测记录或撤销项。

@@ -34,29 +34,94 @@ verify = _load_module(
 
 
 @pytest.mark.parametrize(
-    ("version", "override", "valid"),
+    ("py_version", "js_version", "extra_pyproject", "extra_lock", "valid"),
     [
-        ("0.2.0", "", True),
-        ("0.2.0rc1", "", False),
-        ("0.2.0", 'yoao-plugin-sdk = {path = "../checkout"}', False),
+        ("0.5.0", "0.5.0", "", "", True),
+        ("0.5.0rc1", "0.5.0-rc.1", "", "", False),
+        ("0.5.0", "0.5.1", "", "", False),
+        (
+            "0.5.0",
+            "0.5.0",
+            '[dependency-groups]\nplugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.4.0"]\n',
+            "",
+            False,
+        ),
+        (
+            "0.5.0",
+            "0.5.0",
+            '[tool.uv.sources]\nyoao-plugin-sdk = { path = "../plugin-sdk-python" }\n',
+            "",
+            False,
+        ),
+        (
+            "0.5.0",
+            "0.5.0",
+            "",
+            '[[package]]\nname = "yoao-plugin-sdk"\nversion = "0.4.0"\n',
+            False,
+        ),
     ],
 )
-def test_release_requires_a_published_plugin_wheel(tmp_path, version, override, valid):
-    (tmp_path / "pyproject.toml").write_text(
-        f'[dependency-groups]\nplugin-tests = ["yoao-plugin-sdk[inference-runtime]=={version}"]\n'
-        f"[tool.uv.sources]\n{override}\n"
+def test_release_requires_clean_monorepo_plugin_sdk(
+    tmp_path, py_version, js_version, extra_pyproject, extra_lock, valid
+):
+    sdk_dir = tmp_path / "packages/python-sdk"
+    py_dir = tmp_path / "packages/plugin-sdk-python/src/yoao_plugin_sdk"
+    js_dir = tmp_path / "packages/plugin-sdk-js"
+    for directory in (sdk_dir, py_dir, js_dir):
+        directory.mkdir(parents=True)
+    (sdk_dir / "pyproject.toml").write_text(
+        f'[project]\nname = "yoao-sdk"\n{extra_pyproject}', encoding="utf-8"
     )
-    (tmp_path / "uv.lock").write_text(
-        f'[[package]]\nname = "yoao-plugin-sdk"\nversion = "{version}"\n'
-        'source = {registry = "https://pypi.org/simple"}\n'
-        'wheels = [{url = "https://files.pythonhosted.org/yoao_plugin_sdk.whl", '
-        'hash = "sha256:' + "1" * 64 + '"}]\n'
+    (sdk_dir / "uv.lock").write_text(
+        f'[[package]]\nname = "yoao-sdk"\nversion = "0.24.0"\n{extra_lock}',
+        encoding="utf-8",
+    )
+    (py_dir / "_version.py").write_text(
+        f'__version__ = "{py_version}"\n', encoding="utf-8"
+    )
+    (js_dir / "package.json").write_text(
+        json.dumps({"name": "@yoao/plugin-sdk", "version": js_version}),
+        encoding="utf-8",
     )
     if valid:
-        assert verify.verify_plugin_sdk_lock(tmp_path) == version
+        assert verify.verify_monorepo_plugin_sdk(tmp_path) == py_version
     else:
         with pytest.raises(ValueError):
-            verify.verify_plugin_sdk_lock(tmp_path)
+            verify.verify_monorepo_plugin_sdk(tmp_path)
+
+
+def test_distribution_checksums_are_keyed_by_package_name(tmp_path):
+    sums = tmp_path / "distributions.sha256"
+    sdk_sdist = "1" * 64
+    sdk_whl = "2" * 64
+    plugin_sdist = "3" * 64
+    plugin_whl = "4" * 64
+    sums.write_text(
+        "\n".join(
+            [
+                f"{sdk_sdist}  yoao_sdk-0.24.0.tar.gz",
+                f"{sdk_whl}  yoao_sdk-0.24.0-py3-none-any.whl",
+                f"{plugin_sdist}  yoao_plugin_sdk-0.5.0.tar.gz",
+                f"{plugin_whl}  yoao_plugin_sdk-0.5.0-py3-none-any.whl",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    parsed = verify.parse_distribution_checksums(sums)
+    assert parsed["yoao-sdk"] == {
+        "sdist_name": "yoao_sdk-0.24.0.tar.gz",
+        "sdist_sha256": sdk_sdist,
+        "wheel_name": "yoao_sdk-0.24.0-py3-none-any.whl",
+        "wheel_sha256": sdk_whl,
+    }
+    assert parsed["yoao-plugin-sdk"] == {
+        "sdist_name": "yoao_plugin_sdk-0.5.0.tar.gz",
+        "sdist_sha256": plugin_sdist,
+        "wheel_name": "yoao_plugin_sdk-0.5.0-py3-none-any.whl",
+        "wheel_sha256": plugin_whl,
+    }
 
 
 def _valid_artifacts() -> dict:

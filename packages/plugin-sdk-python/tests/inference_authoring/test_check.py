@@ -233,16 +233,16 @@ def test_qualification_stage2_terminates_process_group_grandchildren(
 ):
     """SDK-ISM-10: Stage 2 qualification-server cleanup reaps spawned GPU grandchildren."""
     import os
+    import shlex
     import sys
     import time
 
     multi, empty = tmp_path / "multi.png", tmp_path / "empty.png"
     multi.write_bytes(b"image")
     grandchild_pid_file = tmp_path / "grandchild.pid"
-    fake_script = tmp_path / "fake-plugin"
-    fake_script.write_text(
-        f"""#!{sys.executable}
-import json
+    fake_py = tmp_path / "fake-plugin.py"
+    fake_py.write_text(
+        f"""import json
 import os
 from pathlib import Path
 import subprocess
@@ -271,6 +271,11 @@ if mode == "qualification-server":
     Path({str(grandchild_pid_file)!r}).write_text(str(child.pid), encoding="utf-8")
     time.sleep(60)
 """,
+        encoding="utf-8",
+    )
+    fake_script = tmp_path / "fake-plugin"
+    fake_script.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(fake_py))} "$@"\n',
         encoding="utf-8",
     )
     os.chmod(fake_script, 0o755)

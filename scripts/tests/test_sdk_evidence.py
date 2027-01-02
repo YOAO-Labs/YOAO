@@ -61,7 +61,8 @@ def hosted(monkeypatch):
     inputs = {
         "root": 42,
         "coordinator_sha": SHA,
-        "schema_version": 1,
+        "schema_version": 2,
+        "policy_version": 2,
         "repositories": {
             repo: dict(checkout_sha=str(i) * 40, base_sha=SHA, base_ref=branch)
             for i, (repo, branch) in enumerate(bundle.BRANCHES.items(), 1)
@@ -128,7 +129,7 @@ def hosted(monkeypatch):
             id=10, path=WORKFLOW, state="active"
         ),
         f"{REPO}/check-suites/11": check,
-        f"{RUN}/attempts/2/jobs?per_page=100": dict(total_count=36, jobs=jobs),
+        f"{RUN}/attempts/2/jobs?per_page=100": dict(total_count=len(jobs), jobs=jobs),
         f"{REPO}/git/ref/heads/dev": dict(object=ref),
     }
     snapshot = dict(inputs=inputs.copy(), integration_digest=bundle.digest(inputs))
@@ -195,23 +196,8 @@ def hosted(monkeypatch):
             )
         else:
             record["pins"] = pins
-        if name == "distributions" or name.startswith("protocol-"):
-            package = PLATFORM if name == "distributions" else PLUGIN
-            record["provider"] = dict(
-                package=package,
-                version=inputs["versions"][package],
-                source=shas[suite["repo"]],
-                sha256={
-                    path: "c" * 64 for path, pkg in files.items() if pkg == package
-                },
-            )
         released[name] = record
-        archives[f"sdk-released-2-{name}"] = {
-            f"YOAO/YOAO/sdk-released/{name}.json": record
-        }
-    archives["sdk-released-2-distributions"]["_temp/sdk-reports/sdk-installed.xml"] = (
-        b"<report/>"
-    )
+        archives[f"sdk-released-2-{name}"] = {f"{name}.json": record}
     state = SimpleNamespace(
         run=run,
         api=api,
@@ -279,8 +265,6 @@ def hosted(monkeypatch):
 def test_complete_attempt_exposes_only_committed_external_versions(hosted):
     versions = hosted.inspect()
     assert versions == {
-        "distributions": {PLUGIN: "2.3.4"},
-        **{f"protocol-{v}": {PLATFORM: "1.2.3"} for v in (310, 311, 312)},
         **{
             s: PUBLIC
             for s in (
@@ -327,15 +311,14 @@ def test_complete_attempt_exposes_only_committed_external_versions(hosted):
         lambda h: h.candidates[0]["checkouts"].pop("YOAO-Docs"),
         lambda h: h.candidates.pop(),
         lambda h: h.candidates.__setitem__(0, h.candidates[1]),
-        lambda h: h.released["protocol-310"].update(suite="protocol-311"),
+        lambda h: h.released["public-python"].update(suite="attribute-qc"),
         lambda h: h.released["public-python"].update(track="candidate"),
         lambda h: h.released["attribute-qc"]["checkouts"].clear(),
         lambda h: h.released["public-python"]["phases"].update(startup="not_run"),
         lambda h: h.released["public-python"]["pins"][PLUGIN].update(
             source="file:///tmp"
         ),
-        lambda h: h.released["distributions"]["provider"].update(source="c" * 40),
-        lambda h: h.released["protocol-312"]["pins"][PLATFORM].update(version="1.3.0"),
+        lambda h: h.released["public-python"]["pins"][PLATFORM].update(version="1.3.0"),
         lambda h: h.released["rapidocr-python310"]["locks"].popitem(),
         lambda h: h.released["public-javascript"]["npm"].update(
             integrity="sha512-invalid"
@@ -384,13 +367,12 @@ def test_untrusted_artifact_listing_is_not_expiry(hosted, change):
 
 
 def test_forged_pin_and_receipt_lock_hash_do_not_override_frozen_content(hosted):
-    key = "Plugin-SDK/scripts/protocol-requirements.lock"
-    for version in (310, 311, 312):
-        row = hosted.released[f"protocol-{version}"]
-        row["pins"][PLATFORM]["version"] = "8.0.0"
-        row["locks"][key] = checksum(
-            f"{PLATFORM}==8.0.0 --hash=sha256:{checksum(PLATFORM.encode())}\n".encode()
-        )
+    key = "YOAO-Plugins/scripts/first-party-requirements.lock"
+    row = hosted.released["public-python"]
+    row["pins"][PLATFORM]["version"] = "8.0.0"
+    row["locks"][key] = checksum(
+        f"{PLATFORM}==8.0.0 --hash=sha256:{checksum(PLATFORM.encode())}\n".encode()
+    )
     with pytest.raises(ValueError, match="Invalid Released"):
         hosted.inspect()
 

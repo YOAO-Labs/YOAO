@@ -16,7 +16,7 @@
 
 ## 后端分片与运行环境
 
-`CI / Python SDK` 使用仓库固定版本并校验发布清单和插件 wheel。PR 层 `CI / Pytest 1` 至 `Pytest 3` 使用 `apps/api/tests/ci-shard-plan.json` 中的 `pr` 3 片子集（收集前跳过 `pr.full_only` 慢模块，改动到的测试文件经 `--include-tests` 回拉）；周度与手动全量 `CI / Pytest 1` 至 `Pytest 4` 运行全部 4 片。`CI / API schema` 单独验证从空库和旧版升级的迁移路径。需要独立数据库的托管资源用例从迁移模板建库，后续写入在各自的库内完成。
+`CI / Python SDK` 与 `CI / Plugin SDK 3.10|3.11|3.12` 直接从当前提交同仓构建 `yoao-sdk`、`yoao-plugin-sdk` 与 `@yoao/plugin-sdk` 制品并做仓外离线安装与跨语言契约验证（含浏览器打包零 `node:*` 断言）。PR 层 `CI / Pytest 1` 至 `Pytest 3` 使用 `apps/api/tests/ci-shard-plan.json` 中的 `pr` 3 片子集（收集前跳过 `pr.full_only` 慢模块，改动到的测试文件经 `--include-tests` 回拉）；周度与手动全量 `CI / Pytest 1` 至 `Pytest 4` 运行全部 4 片。`CI / API schema` 单独验证从空库和旧版升级的迁移路径。需要独立数据库的托管资源用例从迁移模板建库，后续写入在各自的库内完成。
 
 CI 安装 Ubuntu 原生依赖和 Playwright 时，使用 runner 对应发行版的 Ubuntu 签名源。APT 必须完整更新索引后才能安装软件包。主归档获取失败时，从 MIT 的 Ubuntu HTTPS 镜像重新获取索引并重试一次。
 

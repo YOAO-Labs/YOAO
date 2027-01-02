@@ -319,11 +319,14 @@ def main(argv: list[str] | None = None) -> int:
 
         cmd: list[str] = []
         if args.entrypoint:
-            try:
-                cmd = shlex.split(args.entrypoint)
-            except ValueError as exc:
-                print(f"Invalid --entrypoint syntax: {exc}", file=sys.stderr)
-                return 2
+            if Path(args.entrypoint).is_file():
+                cmd = [args.entrypoint]
+            else:
+                try:
+                    cmd = shlex.split(args.entrypoint)
+                except ValueError as exc:
+                    print(f"Invalid --entrypoint syntax: {exc}", file=sys.stderr)
+                    return 2
         elif args.manifest is not None:
             try:
                 loaded_manifest = load_manifest_file(args.manifest)

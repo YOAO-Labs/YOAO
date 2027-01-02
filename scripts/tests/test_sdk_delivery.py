@@ -14,7 +14,7 @@ from test_sdk_pr import baseline_files
 @pytest.fixture
 def flow(monkeypatch):
     data = Repositories()
-    data.root["body"] = block(**{"Plugin-SDK": 20, "YOAO-Plugins": 30, "YOAO-Docs": 40})
+    data.root["body"] = block(**{"YOAO-Plugins": 30, "YOAO-Docs": 40})
     for repo in gate.BRANCHES:
         data.merge(repo)
     monkeypatch.setattr(sdk_integration, "github", data.api)
@@ -110,7 +110,9 @@ def flow(monkeypatch):
         release.sdk_lock_proof, "verify", lambda *a, **kw: deepcopy(ctx.locks)
     )
     monkeypatch.setattr(
-        release.sdk_native, "verify_updates", lambda locks: {"YOAO": ctx.native}
+        release.sdk_native,
+        "verify_updates",
+        lambda locks: {"YOAO-Plugins": ctx.native},
     )
     monkeypatch.setattr(
         release.sdk_native, "verify_merged_reviews", lambda revisions: None
@@ -162,29 +164,23 @@ def test_no_changes_still_require_the_official_matrix_and_all_default_pushes(
     assert release.latest(index) == {}
 
 
-@pytest.mark.parametrize("changed", [("YOAO",), ("YOAO", "Plugin-SDK", "YOAO-Plugins")])
-def test_lock_prs_are_tested_together_before_a_separate_consumer_and_final_pass(
-    flow, changed
-):
+def test_lock_pr_is_tested_before_a_separate_consumer_and_final_pass(flow):
     source = flow.inputs["repositories"]["YOAO-Plugins"]
     source.update(merge_sha=None, checkout_sha=source["head_sha"])
-    for repo in changed:
-        flow.locks[repo].update(pr=99, head_sha="e" * 40, checkout_sha="e" * 40)
+    flow.locks["YOAO-Plugins"].update(pr=99, head_sha="e" * 40, checkout_sha="e" * 40)
     flow.sync()
     assert flow.request["checkouts"] == {
         **release.baselines(flow.inputs),
-        **dict.fromkeys(changed, "e" * 40),
+        "YOAO-Plugins": "e" * 40,
     }
     flow.events.clear()
     flow.sync()
-    for repo in changed:
-        assert (repo, "e" * 40, "success") in flow.events
+    assert ("YOAO-Plugins", "e" * 40, "success") in flow.events
     assert ("YOAO-Plugins", source["head_sha"], "in_progress") in flow.events
     assert "completed" not in flow.state
-    for repo in changed:
-        flow.locks[repo].update(
-            merge_sha="9" * 40, checkout_sha=flow.locks[repo]["base_sha"]
-        )
+    flow.locks["YOAO-Plugins"].update(
+        merge_sha="9" * 40, checkout_sha=flow.locks["YOAO-Plugins"]["base_sha"]
+    )
     flow.sync()
     assert flow.request["checkouts"]["YOAO-Plugins"] == source["head_sha"]
     flow.sync()
@@ -196,22 +192,22 @@ def test_lock_wait_cannot_hide_failed_ci_or_stale_consumer_pins(flow):
     source = flow.inputs["repositories"]["YOAO-Plugins"]
     source.update(merge_sha=None, checkout_sha=source["head_sha"])
     flow.waits = ("Waiting for public locks: yoao-sdk",)
-    lock = flow.locks["YOAO"]
+    lock = flow.locks["YOAO-Plugins"]
     lock.update(pr=99, head_sha="e" * 40, checkout_sha="e" * 40)
     flow.sync()
     flow.native = [release.sdk_native.PendingRun("queued")]
     flow.events.clear()
     flow.sync()
-    assert ("YOAO", lock["head_sha"], "in_progress") in flow.events
+    assert ("YOAO-Plugins", lock["head_sha"], "in_progress") in flow.events
     assert ("YOAO-Plugins", source["head_sha"], "in_progress") in flow.events
     flow.native = ["Required check failed"]
     flow.sync()
-    assert ("YOAO", lock["head_sha"], "failure") in flow.events
+    assert ("YOAO-Plugins", lock["head_sha"], "failure") in flow.events
     assert ("YOAO-Plugins", source["head_sha"], "failure") in flow.events
     flow.native = []
     flow.events.clear()
     flow.sync()
-    assert ("YOAO", lock["head_sha"], "success") in flow.events
+    assert ("YOAO-Plugins", lock["head_sha"], "success") in flow.events
     assert ("YOAO-Plugins", source["head_sha"], "in_progress") in flow.events
     lock.update(merge_sha="9" * 40, checkout_sha=lock["base_sha"])
     flow.sync()
@@ -340,48 +336,48 @@ def test_late_refresh_cannot_bind_the_wrong_generation_or_base(flow, monkeypatch
     proof = release.receive(state, run)
     assert proof["run"] == 91 and proof["hashes"] == flow.hashes
     assert release.latest({10: (55, {**state, "delivery": proof})}) == {}
-    previous = state["delivery"]["updates"]["YOAO"]
+    previous = state["delivery"]["updates"]["YOAO-Plugins"]
     previous.update(
         pr=99,
         head_sha="8" * 40,
         status="proposed",
-        url="https://github.com/YOAO-Labs/YOAO/pull/99",
+        url="https://github.com/YOAO-Labs/YOAO-Plugins/pull/99",
     )
     with pytest.raises(ValueError, match="unmerged"):
         release.receive(state, run)
-    flow.locks["YOAO"].update(pr=99, merge_sha="7" * 40)
-    assert release.receive(state, run)["updates"]["YOAO"]["pr"] == 99
-    receipt["updates"]["YOAO"]["base_sha"] = "9" * 40
+    flow.locks["YOAO-Plugins"].update(pr=99, merge_sha="7" * 40)
+    assert release.receive(state, run)["updates"]["YOAO-Plugins"]["pr"] == 99
+    receipt["updates"]["YOAO-Plugins"]["base_sha"] = "9" * 40
     with pytest.raises(ValueError, match="baseline"):
         release.receive(state, run)
 
 
 def test_rollout_refresh_retires_only_the_replaced_lock_head(flow, monkeypatch):
     prior = flow.state["delivery"]
-    prior["updates"]["Plugin-SDK"].update(
+    prior["updates"]["YOAO-Plugins"].update(
         pr=99,
         head_sha="8" * 40,
         status="proposed",
-        url="https://github.com/YOAO-Labs/Plugin-SDK/pull/99",
+        url="https://github.com/YOAO-Labs/YOAO-Plugins/pull/99",
     )
     proof = deepcopy(prior)
     proof["run"] = 91
-    proof["updates"]["Plugin-SDK"]["head_sha"] = "9" * 40
+    proof["updates"]["YOAO-Plugins"]["head_sha"] = "9" * 40
     monkeypatch.setattr(release, "receive", lambda old, run: proof)
     gate.accept_rollout((55, flow.state), {"id": 91})
-    assert ("Plugin-SDK", "8" * 40, "cancelled") in flow.events
-    assert ("Plugin-SDK", "9" * 40, "in_progress") in flow.events
-    lock = flow.locks["Plugin-SDK"]
+    assert ("YOAO-Plugins", "8" * 40, "cancelled") in flow.events
+    assert ("YOAO-Plugins", "9" * 40, "in_progress") in flow.events
+    lock = flow.locks["YOAO-Plugins"]
     lock.update(pr=99, head_sha="9" * 40, checkout_sha="9" * 40)
     flow.events.clear()
-    gate.reconcile(10, (55, flow.state), {("Plugin-SDK", "9" * 40)})
-    assert ("Plugin-SDK", "9" * 40, "cancelled") not in flow.events
-    assert ("Plugin-SDK", "9" * 40, "in_progress") in flow.events
+    gate.reconcile(10, (55, flow.state), {("YOAO-Plugins", "9" * 40)})
+    assert ("YOAO-Plugins", "9" * 40, "cancelled") not in flow.events
+    assert ("YOAO-Plugins", "9" * 40, "in_progress") in flow.events
     lock.update(merge_sha="7" * 40, checkout_sha=lock["base_sha"])
     flow.events.clear()
     flow.sync()
-    assert ("Plugin-SDK", "9" * 40, "cancelled") in flow.events
-    assert ("Plugin-SDK", "9" * 40, "in_progress") not in flow.events
+    assert ("YOAO-Plugins", "9" * 40, "cancelled") in flow.events
+    assert ("YOAO-Plugins", "9" * 40, "in_progress") not in flow.events
 
 
 def test_new_generation_keeps_delivery_but_not_previous_public_proof(flow):
@@ -401,7 +397,7 @@ def test_new_generation_keeps_delivery_but_not_previous_public_proof(flow):
                 "YOAO": {"python-sdk": "a" * 40},
                 "Plugin-SDK": {"python": "b" * 40, "js": "c" * 40},
             },
-            True,
+            False,
         ),
         (
             {
@@ -421,7 +417,7 @@ def test_new_generation_keeps_delivery_but_not_previous_public_proof(flow):
                     "sha": "c" * 40,
                 },
             },
-            True,
+            False,
         ),
         (
             {
@@ -464,7 +460,7 @@ def test_new_generation_keeps_delivery_but_not_previous_public_proof(flow):
         ),
     ],
 )
-def test_receive_validates_artifact_and_legacy_package_trees(
+def test_receive_validates_monorepo_artifact_package_trees(
     flow, monkeypatch, trees, valid
 ):
     state = flow.state

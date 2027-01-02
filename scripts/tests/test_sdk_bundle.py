@@ -168,7 +168,7 @@ def test_collection_requires_each_current_checkout_and_passed_receipt(
         result = bundle.receipt(inputs, suite, shas, "a" * 64, files, "success")
         bundle.write_new(tmp_path / (suite["id"] + ".json"), result)
     rows = bundle.collect(tmp_path, inputs, matrix, "a" * 64, files)
-    assert rows[0]["checkouts"]["Plugin-SDK"] == "2" * 40
+    assert rows[0]["checkouts"]["YOAO-Plugins"] == "2" * 40
     assert rows[1]["verified_files"]["platform.whl"] == "1" * 64
     path = tmp_path / "documentation.json"
     if field == "missing":
@@ -182,3 +182,50 @@ def test_collection_requires_each_current_checkout_and_passed_receipt(
         path.write_text(json.dumps(record))
     with pytest.raises(ValueError, match="receipt"):
         bundle.collect(tmp_path, inputs, matrix, "a" * 64, files)
+
+
+def test_suites_reads_shared_python_matrix_from_yoao_registry(tmp_path):
+    registry = tmp_path / "YOAO/scripts/ci/test-suites.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_text(
+        json.dumps({"plugin_sdk_python_versions": ["3.10", "3.11", "3.12"]}),
+        encoding="utf-8",
+    )
+    wf_dir = tmp_path / "YOAO-Plugins/.github/workflows"
+    wf_dir.mkdir(parents=True)
+    (wf_dir / "plugin-python.yml").write_text(
+        """jobs:
+  uv-source-contract:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.12"}}]
+  libreyolo-python311:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.11"}}]
+  ultralytics-yolo-python312:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.12"}}]
+  rapidocr-python310:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.10"}}]
+  onnxtools-python310:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.10"}}]
+  grounded-sam2-python310:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.10"}}]
+  sam3-python312:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.12"}}]
+""",
+        encoding="utf-8",
+    )
+    (wf_dir / "plugin-trainer.yml").write_text(
+        """jobs:
+  trainer-libreyolo-python312:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.12"}}]
+  trainer-ultralytics-yolo-python312:
+    steps: [{uses: actions/setup-python@v5, with: {python-version: "3.12"}}]
+""",
+        encoding="utf-8",
+    )
+    planned = bundle.suites(tmp_path)
+    by_id = {entry["id"]: entry for entry in planned}
+    assert by_id["protocol-310"]["repo"] == "YOAO"
+    assert by_id["protocol-312"]["sources"] == ["YOAO"]
+    assert by_id["javascript"]["repo"] == "YOAO"
+    assert by_id["locks"]["sources"] == ["YOAO", "YOAO-Plugins"]
+    assert by_id["documentation"]["sources"] == ["YOAO", "YOAO-Plugins", "YOAO-Docs"]
+    assert all("Plugin-SDK" not in entry["sources"] for entry in planned)

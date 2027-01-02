@@ -83,14 +83,6 @@ def locked_inputs(workspace, name):
         locks[f"{repo}/{path}"] = hashlib.sha256(content).hexdigest()
         return content
 
-    if name == "distributions":
-        path = "packages/python-sdk/uv.lock"
-        committed(path, "YOAO")
-        return locks, uv_pins(workspace / "YOAO" / path, {PLUGIN})
-    if name.startswith("protocol-"):
-        protocol = committed("scripts/protocol-requirements.lock", "Plugin-SDK")
-        return locks, requirements(protocol.decode(), {PLATFORM})
-
     trainer = name.startswith("trainer-")
     expected = {PLUGIN} if trainer else {PLATFORM, PLUGIN}
     filename = "scripts/plugin-sdk-requirements.lock" if trainer else PUBLIC

@@ -64,22 +64,21 @@ def test_prerelease_is_preview_only(tmp_path: Path):
     assert str(preview["yoao-sdk"].version) == "0.22.0rc1"
 
 
-def test_platform_group_uses_pypi_without_downgrading(tmp_path: Path, wheels: Path):
+def test_plugin_pyproject_uses_pypi_without_downgrading(tmp_path: Path, wheels: Path):
     plugin = pins.read_pins(wheels, preview=False)["yoao-plugin-sdk"]
     path = tmp_path / "pyproject.toml"
     original = """[project]
-name = "yoao-sdk"
-[dependency-groups]
-plugin-tests = ["yoao-plugin-sdk[inference-runtime]==0.2.0", "httpx"]
+name = "example-trainer"
+dependencies = ["yoao-plugin-sdk[trainer]==0.2.0", "pydantic>=2.5"]
 [tool.uv.sources]
-yoao-plugin-sdk = { url = "https://example.org/snapshot.tar.gz", subdirectory = "packages/python" }
+yoao-plugin-sdk = { url = "https://example.org/snapshot.tar.gz", subdirectory = "packages/plugin-sdk-python" }
 """
     path.write_text(original)
     result = pins.pyproject(path, (plugin,))
     assert tomllib.loads(result) == {
-        "project": {"name": "yoao-sdk"},
-        "dependency-groups": {
-            "plugin-tests": ["yoao-plugin-sdk[inference-runtime]==0.2.1", "httpx"]
+        "project": {
+            "name": "example-trainer",
+            "dependencies": ["yoao-plugin-sdk[trainer]==0.2.1", "pydantic>=2.5"],
         },
     }
     path.write_text(result)
@@ -121,9 +120,11 @@ native = { path = "native", editable = false }
     pins.lock_project(tmp_path, preview)
     assert pins.pyproject(path, preview) == rendered
     locked = tomllib.loads((tmp_path / "uv.lock").read_text())["package"]
-    assert {p["source"]["path"] for p in locked if p["name"].startswith("yoao-")} == {
-        str(p) for p in wheels.glob("*.whl")
-    }
+    assert {
+        (tmp_path / p["source"]["path"]).resolve()
+        for p in locked
+        if p["name"].startswith("yoao-")
+    } == {p.resolve() for p in wheels.glob("*.whl")}
     release = tuple(pins.read_pins(wheels, preview=False).values())
     project = tomllib.loads(pins.pyproject(path, release))
     assert project["project"]["dependencies"] == [
@@ -135,10 +136,10 @@ native = { path = "native", editable = false }
     }
 
 
-def test_requirements_use_verified_bytes_and_reject_protocol_rollback(
+def test_requirements_use_verified_bytes_and_reject_pin_rollback(
     tmp_path: Path, wheels: Path
 ):
-    path = tmp_path / "protocol-requirements.lock"
+    path = tmp_path / "first-party-requirements.lock"
     artifact = wheels / "yoao_sdk-0.21.10-py3-none-any.whl"
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
     release = pins.read_pins(wheels, preview=False)["yoao-sdk"]

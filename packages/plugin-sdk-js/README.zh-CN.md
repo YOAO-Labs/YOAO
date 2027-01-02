@@ -18,8 +18,8 @@
 
 ```sh
 yoao-plugin init --type theme ./my-theme-plugin
-npx --yes @yoao/plugin-sdk yoao-plugin-js validate ./my-theme-plugin/manifest.json
-npx --yes @yoao/plugin-sdk yoao-plugin-js validate-theme ./my-theme-plugin/tokens.json
+npx --yes --package=@yoao/plugin-sdk yoao-plugin-js validate ./my-theme-plugin/manifest.json
+npx --yes --package=@yoao/plugin-sdk yoao-plugin-js validate-theme ./my-theme-plugin/tokens.json
 ```
 
 或作为项目依赖安装后直接运行：

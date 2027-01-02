@@ -12,7 +12,7 @@ on:
       source:
         description: Repository sending a wake-up, not a checkout target
         type: choice
-        options: [YOAO, Plugin-SDK, YOAO-Plugins, YOAO-Docs]
+        options: [YOAO, YOAO-Plugins, YOAO-Docs]
         default: YOAO
       revision:
         description: Optional event commit for audit only
@@ -76,7 +76,7 @@ jobs:
           SOURCE: ${{ inputs.source }}
           REVISION: ${{ inputs.revision }}
         run: |
-          [[ -z "$SOURCE" || "$SOURCE" =~ ^(YOAO|Plugin-SDK|YOAO-Plugins|YOAO-Docs)$ ]]
+          [[ -z "$SOURCE" || "$SOURCE" =~ ^(YOAO|YOAO-Plugins|YOAO-Docs)$ ]]
           [[ -z "$REVISION" || "$REVISION" =~ ^[a-f0-9]{40}$ ]]
           printf 'Reconcile all groups (wake-up: %s %s)\n' "$SOURCE" "$REVISION" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
@@ -93,7 +93,7 @@ jobs:
           app-id: ${{ vars.SDK_GATE_APP_ID }}
           private-key: ${{ secrets.SDK_GATE_PRIVATE_KEY }}
           owner: YOAO-Labs
-          repositories: YOAO,Plugin-SDK,YOAO-Plugins,YOAO-Docs
+          repositories: YOAO,YOAO-Plugins,YOAO-Docs
           permission-contents: read
           permission-actions: read
           permission-checks: write

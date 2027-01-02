@@ -5,7 +5,7 @@ description: Change or verify the YOAO Python SDK, CLI, portable Python contract
 
 # Python SDK contracts
 
-Work in `packages/python-sdk/` using its local test environment. The `yoao-sdk` distribution ships the client and the contracts in `contracts/`, imported as `yoao.contracts.{task,lifecycle,inference,protocol_v2,training,plugin}`. For wire changes, check the corresponding `tests/contracts/` suite and the API, inference or training process using it. The external `yoao-plugin-sdk` wheel is a separate pinned test dependency.
+Work in `packages/python-sdk/` using its local test environment. The `yoao-sdk` distribution ships the client and the contracts in `contracts/`, imported as `yoao.contracts.{task,lifecycle,inference,protocol_v2,training,plugin}`. For wire changes, check the corresponding `tests/contracts/` suite, the API/inference/training process using it, and the monorepo plugin SDKs in `packages/plugin-sdk-python/` and `packages/plugin-sdk-js/` (`scripts/checks/check_plugin_sdk_contracts.py`).
 
 ## REST and discovery
 
@@ -27,6 +27,7 @@ For packaging changes, use the repository-root distribution check in [DEV.md](..
 ```sh
 reports_root="$(mktemp -d)"
 python3.11 scripts/ci/test-sdk-distributions.py "$reports_root/sdk-reports"
+python3.11 scripts/ci/test-sdk-distributions.py --plugin-sdk --target-python 3.12 --run-js "$reports_root/plugin-sdk-reports"
 ```
 
-It expects a new report path, checks a core-only sdist install and exercises the wheel with extras and the pinned plugin runtime. Keep the result summary and clean the temporary directory after review.
+Both commands expect new report paths, build distributions from the monorepo checkout without leaking checkout imports, and verify offline wheel/sdist/tarball installs and cross-language contract parity. Keep the result summary and clean the temporary directory after review.

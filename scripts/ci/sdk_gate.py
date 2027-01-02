@@ -56,20 +56,28 @@ def live(root, previous=None):
 
 
 def verify_public_sources(inputs, pins):
-    for repo, package, tag, paths in (
-        ("YOAO", "yoao-sdk", "sdk-v", {"python-sdk": SOURCE_DIRS}),
-        ("Plugin-SDK", "yoao-plugin-sdk", "v", {"python": {"src"}, "js": {"src"}}),
+    sha = inputs["repositories"]["YOAO"]["checkout_sha"]
+    for package, tag, paths in (
+        ("yoao-sdk", "sdk-v", {"python-sdk": SOURCE_DIRS}),
+        (
+            "yoao-plugin-sdk",
+            "plugin-sdk-v",
+            {
+                "plugin-sdk-python": {"src"},
+                "plugin-sdk-js": {"src", "examples"},
+            },
+        ),
     ):
         version = inputs["versions"][package]
         if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-            raise ValueError(f"{repo}: expected a stable SDK version")
+            raise ValueError(f"YOAO: expected a stable SDK version for {package}")
         if version != pins["public-python"][package]:
             continue
         for directory, expected in paths.items():
 
             def tree(ref):
                 files = github(
-                    f"YOAO-Labs/{repo}/contents/packages/{directory}?ref={ref}"
+                    f"YOAO-Labs/YOAO/contents/packages/{directory}?ref={ref}"
                 )
                 sources = {
                     item["name"]: commit_sha(item["sha"])
@@ -77,14 +85,12 @@ def verify_public_sources(inputs, pins):
                     if item["name"] in expected and item["type"] == "dir"
                 }
                 if sources.keys() != expected:
-                    raise ValueError(f"{repo}: incomplete SDK sources")
+                    raise ValueError(f"YOAO: incomplete SDK sources in {directory}")
                 return sources
 
-            if tree(inputs["repositories"][repo]["checkout_sha"]) != tree(
-                f"refs/tags/{tag}{version}"
-            ):
+            if tree(sha) != tree(f"refs/tags/{tag}{version}"):
                 raise ValueError(
-                    f"{repo}: SDK sources differ from the published version; bump it before merging"
+                    f"YOAO: {package} sources differ from the published version; bump it before merging"
                 )
 
 
@@ -105,28 +111,11 @@ def verdicts(inputs, pins, native):
         required = set(pending)
         if repo == "YOAO":
             required.clear()
-            if (
-                "yoao-sdk" not in pending
-                and pins["distributions"]["yoao-plugin-sdk"]
-                != versions["yoao-plugin-sdk"]
-            ):
-                required.add("yoao-plugin-sdk")
-        elif repo == "Plugin-SDK":
-            required.clear()
-            if "yoao-plugin-sdk" not in pending and any(
-                row["yoao-sdk"] != versions["yoao-sdk"]
-                for name, row in pins.items()
-                if name.startswith("protocol-")
-            ):
-                required.add("yoao-sdk")
-            elif "yoao-sdk" in pending and ("YOAO", inputs["root"]) in members(inputs):
-                required.add("yoao-sdk")
         elif repo == "YOAO-Plugins":
-            for name, row in pins.items():
-                if name != "distributions" and not name.startswith("protocol-"):
-                    required.update(
-                        pkg for pkg, version in row.items() if versions[pkg] != version
-                    )
+            for row in pins.values():
+                required.update(
+                    pkg for pkg, version in row.items() if versions[pkg] != version
+                )
         results[repo] = store.Verdict(
             shared.failures, public_lock_waits(required), shared.running
         )
@@ -152,10 +141,16 @@ def evaluate(inputs, history, run_id, attempt):
 
 
 def members(inputs):
+    revisions = inputs.get("repositories") if isinstance(inputs, dict) else None
+    if not isinstance(revisions, dict):
+        return {}
     return {
         (repo, rev["pr"]): rev["head_sha"]
-        for repo, rev in inputs["repositories"].items()
-        if rev["pr"] and not rev["merge_sha"]
+        for repo, rev in revisions.items()
+        if repo in BRANCHES
+        and isinstance(rev, dict)
+        and rev.get("pr")
+        and not rev.get("merge_sha")
     }
 
 
@@ -209,7 +204,7 @@ def refresh(comment, old, state, targets):
         targets,
         key,
         "in_progress",
-        f"YOAO#{root}: waiting for the current four-repository integration.",
+        f"YOAO#{root}: waiting for the current three-repository integration.",
     )
     try:
         if comment is None and state["inputs"]["origin"] == "pr":
@@ -317,8 +312,21 @@ def public_checks(comment, state, targets, key, report):
 
 def reconcile(root, record, targets, conflict=False):
     comment, old = record or (None, None)
-    if old and old.get("completed"):
-        return
+    if old and store.is_terminal(old):
+        if store.is_current_schema(old) or store.is_legacy_terminal(old):
+            return
+    if old and not store.is_current_schema(old):
+        schema = old.get("inputs", {}).get("schema_version")
+        policy = old.get("inputs", {}).get("policy_version")
+        publish(
+            targets,
+            f"{root}:unsupported",
+            "failure",
+            f"YOAO#{root}: active legacy or unsupported SDK registration (schema {schema}, policy {policy}) blocks reconciliation.",
+        )
+        raise ValueError(
+            f"active legacy or unsupported SDK registration (schema={schema}, policy={policy})"
+        )
     try:
         if conflict:
             raise ValueError("Conflicting SDK group membership")
@@ -417,8 +425,29 @@ def reconcile(root, record, targets, conflict=False):
         )
 
 
+def _tracked_updates(state):
+    if not store.is_current_schema(state):
+        raw = state.get("delivery", {}).get("updates")
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            (repo, update["pr"]): update["head_sha"]
+            for repo, update in raw.items()
+            if repo in BRANCHES
+            and isinstance(update, dict)
+            and isinstance(update.get("pr"), int)
+            and isinstance(update.get("head_sha"), str)
+        }
+    return delivery.registered_updates(state)
+
+
 def discover(index):
-    retired = {root for root, (_, state) in index.items() if state.get("completed")}
+    retired = {
+        root
+        for root, (_, state) in index.items()
+        if store.is_terminal(state)
+        and (store.is_current_schema(state) or store.is_legacy_terminal(state))
+    }
     roots = index.keys() - retired
     claims = defaultdict(set)
     names = defaultdict(set)
@@ -426,8 +455,10 @@ def discover(index):
     declared = set()
     for root in roots:
         old = index[root][1]
-        names[old["inputs"]["declaration"]["id"]].add(root)
-        for member in members(old["inputs"]) | delivery.registered_updates(old):
+        decl = old.get("inputs", {}).get("declaration")
+        if isinstance(decl, dict) and isinstance(decl.get("id"), str):
+            names[decl["id"]].add(root)
+        for member in members(old.get("inputs")) | _tracked_updates(old):
             claims[member].add(root)
     for repo in BRANCHES:
         pulls = list(
@@ -553,9 +584,11 @@ def reconcile_all():
         groups, conflicts, ordinary, orphan = discover(index)
     except FAILURES:
         for root, (_, state) in index.items():
-            if state.get("completed"):
+            if store.is_terminal(state) and (
+                store.is_current_schema(state) or store.is_legacy_terminal(state)
+            ):
                 continue
-            affected = members(state["inputs"]) | delivery.registered_updates(state)
+            affected = members(state.get("inputs")) | _tracked_updates(state)
             publish(
                 {(repo, sha) for (repo, _), sha in affected.items()},
                 f"{root}:unknown",

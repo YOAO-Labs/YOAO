@@ -94,14 +94,11 @@ jobs:
         with:
           ref: ${{ steps.freeze.outputs.YOAO }}
           path: frozen/YOAO
-          sparse-checkout: packages/python-sdk/src/yoao
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: YOAO-Labs/Plugin-SDK
-          ref: ${{ steps.freeze.outputs.Plugin-SDK }}
-          path: frozen/Plugin-SDK
-          sparse-checkout: .github/workflows
+          sparse-checkout: |
+            packages/python-sdk/src/yoao
+            packages/plugin-sdk-python/src/yoao_plugin_sdk
+            packages/plugin-sdk-js
+            scripts/ci
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -177,9 +174,7 @@ jobs:
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         with:
           name: sdk-released-${{ github.run_attempt }}-${{ matrix.id }}
-          path: |
-            sdk-released/${{ matrix.id }}.json
-            ${{ runner.temp }}/sdk-reports/
+          path: sdk-released/${{ matrix.id }}.json
           if-no-files-found: error
           retention-days: 30
 
@@ -198,7 +193,7 @@ jobs:
       - uses: ./.github/actions/sdk-sources
         with:
           snapshot-id: ${{ needs.snapshot.outputs.artifact }}
-          sources: '["YOAO","Plugin-SDK"]'
+          sources: '["YOAO"]'
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
