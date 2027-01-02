@@ -4,6 +4,13 @@
 
 **迁移合并。** 工作台插件、受管面板审批和 uv 启动回执合为一条迁移，`0008` 直接升级到 `0011`。隔离 PostgreSQL 16 验证空库、基线和 `0008` 升级；合并前后完整结构导出一致，原 `0011` 重开无变化，末段失败整笔回滚。普通运行账号可以调用面板函数，不能直接读取四张私表。临时 `0009`、`0010` 不会跳过剩余迁移，切换方式见[数据库迁移基线](../../../../apps/api/alembic/README.md)。
 
+<a id="retirement"></a>
+
+## 2027-01-02 · 演示仓库与验收环境回收
+
+- **源码。** 仅保留 [Grad-CAM](https://github.com/yyq19990828/yoao-plugin-grad-cam/commit/56ba511bc69106143a858b605bf7a0d332af25c6)，面板测试 9 项通过，已核对远端 `main` 与上游子模块。Frame Lens、Text Lens 和 Label Pivot 的本地源码及 GitHub 私库已删除；临时亮度热图构建副本已移除。下文的提交号和项目入口仅供历史追溯。
+- **环境。** 两个纯前端插件已卸载。亮度热图单独退役时部署器凭据失效，未计作卸载通过。核对独占资源及无在途任务后，整套 E2E 环境执行 `destroy` 成功。数据库及专用角色已移除，对象存储剩余 0 个桶；3 个容器、2 个匿名卷、验收服务、浏览器会话及插件运行目录已回收。状态为 `uninitialized`，不再提供人工复核入口。
+
 <a id="a8"></a>
 
 ## 2027-01-01 · A8 整图归因、方法选择与沙箱复核
@@ -216,7 +223,7 @@ Text Lens 作者测试 8 项、Label Pivot 作者测试 2 项、工作台与菜�
 
 ### 安装与复现
 
-- YOAO `b6016d2`，个人私有仓库 [Frame Lens 固定提交](https://github.com/yyq19990828/yoao-plugin-frame-lens/commit/384f034388850132bb784d4c9c502b4bbc99f912)，插件 `yoao-plugin-frame-lens`，`uv_venv/linux/amd64/cpu`，无权重。源码树 SHA-256 `9a0ed4918be520ef8b8f13c79e20ead6257974a1f6346cfa10ca75bc7b816680`，`uv.lock` SHA-256 `c944f3d27b9fdd3cf349d4def72c93fa52838c8df1d47d99ddb0a733090a02fa`。
+- YOAO `b6016d2`，Frame Lens 原私库提交 `384f034388850132bb784d4c9c502b4bbc99f912`，插件 `yoao-plugin-frame-lens`，`uv_venv/linux/amd64/cpu`，无权重。源码树 SHA-256 `9a0ed4918be520ef8b8f13c79e20ead6257974a1f6346cfa10ca75bc7b816680`，`uv.lock` SHA-256 `c944f3d27b9fdd3cf349d4def72c93fa52838c8df1d47d99ddb0a733090a02fa`。
 - 使用带 worker 和独立 Inference 的 `dev:worktree` 隔离环境。按仓库 README 将固定提交用 `git archive` 导出到白名单目录。以测试管理员身份通过[部署器](../../../../scripts/ops/plugin-deployer-runner.py)的独立本地作业队列执行 `inspect_inference_source`，核对摘要后按第三方来源授权同一快照，执行 `deploy_inference_uv`。安装修订 3，`active`，探测 `healthy` 和 `matches_manifest` 均为真。不是直连注册、写库造安装或市场页面验收。
 - 新建 `video-track` 项目，经上传、完成和关联数据集接口创建任务。视频为 640×360、24 fps、144 帧的合成 MP4，每帧印有从 0 开始的帧号。将批次分配给标注员并激活，持任务锁创建下表的 `video_track_bbox` 标注。项目启用该安装的单成员服务池后，打开工作台顶栏“插件面板”。检查 `frame-lens` 只声明 `inspect`，没有提案方法。提交任务后用另一个已分配的审核员账号复测，不通过或退回任务。
 
