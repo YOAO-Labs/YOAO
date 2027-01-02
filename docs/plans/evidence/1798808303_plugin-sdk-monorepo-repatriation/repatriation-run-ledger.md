@@ -171,3 +171,57 @@
 - 仍待完成（未勾选对应总验收项）：
   - 在启动了真实前端界面、后端与隔离测试数据库的完整 YOAO 实例上，按端到端用户操作复核五类插件的宿主预测、训练器发现/试运行、格式导入导出、主题切换与工作台面板安装/项目绑定/标注定位。
   - 旧登记 `root=309` 授权收口、远端 Actions（`CI / Plugin SDK`、`dry-run`/`testpypi`、Docs 同步与 `Check SDK pair` 耗时、受保护 `dev` 三仓联测）、首次生产 PyPI/npm 发包与公开源复跑五类插件、以及旧仓归档。
+
+## 2027-01-02 · 远端合并、首次生产发包、公开源验收与旧仓归档
+
+### 1. 旧登记收口与 PR-1 至 PR-5 远端合并
+
+- 旧四仓活跃登记 `root=309` 收口：在基线 `f0165ee8c` 经授权执行 `sdk-rollout.yml (mode=refresh, root=309)`（run `53176312405`，`Check SDK pair` 35s、`Freeze SDK handoff` 55s，`sdk-updates-1` 全部 `already_current`），随后公开源回归 `53179215757` 通过，`yoao-sdk-gate[bot]` 在 `YOAO#300` 评论 `8255985811` 签署 `completed`（全部 4 组历史登记 `305`/`307`/`309`/`310` 均终态关闭）。
+- 主仓 GitHub Environments 配置：`testpypi`、`npm`、`pypi` 分别配置自定义分支/标签策略（`dev`、`sdk-v*`、`plugin-sdk-v*`）；按维护者确认，因未注册 TestPyPI 账号跳过 `target=testpypi`。
+- **PR-1 (`YOAO#313` -> `e5e7da1d4c468151a0a67f0b1d607cd173aabcaa`)**：修复 2 条 CI/Codex P1 问题（`200e56cb6`：Node 22 `pnpm install` 后切 Node 20；非预装 `setuptools` 的作者 venv），PR CI `53177016991` 36/36 通过（`11.2m`；`Plugin SDK 3.10` `1m44s`、`3.11` `1m58s`、`3.12` `1m54s`、`Python SDK` `1m28s`），合入后 `dev` push CI `53179959840` 100% 通过（`12.2m`）。
+- **PR-3 (`YOAO#315` -> `e06d6d8763ebd1ff9dc2b1b625fe48a4b413575d`)**：修复 1 条 Codex P2 问题（`b31198d1c`：`PLATFORM_PUBLISHED_ENTRIES` 补齐 `README.md`），PR CI `53181685973` 36/36 通过（`13.3m`），`dev` push CI `53183386669` 通过（`10.0m`）。执行两次独立 `plugin-publish.yml target=dry-run`（`53183401390`、`53183446074`），三份制品 `SHA256SUMS` 逐字节一致（`yoao-plugin-sdk-0.5.0.tgz` `a8b7ce34...`、`yoao_plugin_sdk-0.5.0-py3-none-any.whl` `b92c1320...`、`yoao_plugin_sdk-0.5.0.tar.gz` `2a2e99e7...`）。
+- **PR-2 (`YOAO#314` -> `7ee0376dd28d6b3b26f841450d33ae99e48a3e6f`)**：补齐 Linux CI `--filter web`（`ee20a3cb9`）并修复 1 条 Codex P2 问题（`fc817bcab`：`ui_view.py` 拒绝无 `image_analysis` 的 `backend_rpc` 图像分析动作），PR CI `53181901529` 36/36 通过（`14.9m`），`dev` push CI `53184662931` 通过（`10.4m`）。
+- **PR-4 (`YOAO-Docs#44` `af213624c` + `YOAO-Docs#47` `0d4d530be` -> `ae6dddcee3c59c9fe8ff0c0fd03f9606edb23f28`)**：修复全部 4 条 Codex 建议并处理 `GITHUB_TOKEN` 机器人 PR 零运行 `action_required` 占位 suite 导致的 `mergeable_state=unstable`（fail-closed `check_bot_unstable_safe` + 14 项单测）。实跑 `docs-sync.yml` `53186821745`（`3m19s`）自动打开 PR `#48`、通过 `Docs validation`（`53186878558`）与 `SDK integration`、快进 `main`、关闭旧 PR `#46`、校验 `docs-synced` 回执（`53187071262`）并触发 Pages 部署。
+- **切流前置动作**：停用旧仓 `YOAO-Labs/Plugin-SDK` 的 `SDK release publish` 工作流（ID `465212001` -> `disabled_manually`），随后在 PyPI（`yoao-plugin-sdk`）与 npm（`@yoao/plugin-sdk`）配置指向 `YOAO-Labs/YOAO` / `plugin-publish.yml` 的生产 Trusted Publisher。
+- **PR-5 (`YOAO#316` -> `e25f0ae6f9063ca4fc5d2da5a59803c5c4a6fa59` 与 `YOAO-Docs#49` -> `f180bfc0a0a8278a7ef599c2955b9c98d14e9a7c`)**：PR CI `53187340838` 37/37 全绿（`11.6m`），Codex Review 零意见；远端 `mode=preview`（`53187368812`）`Check SDK pair` 耗时 `50s` 且零访问旧仓；合并后 `YOAO/dev` push CI `53221343033` 全绿（`10m28s`），自动触发 `Docs sync dispatch`（`53221343142`）与 `YOAO-Docs` `docs-sync`（`53221356658`，`33s` 无差异通过），`YOAO-Docs` push `Docs validation`（`53221358964`）通过。
+- 近 19 次绿灯 `CI` 运行耗时统计（含排队）：`p50 = 11.6m`（PR-1 迁入后 8 次运行中位数 `11.9m`，最大 `14.9m`）。
+
+### 2. 三仓默认分支联测与首次生产发包 (`YOAO#317`)
+
+- 开放跟踪 issue `YOAO#317` 自动触发 `SDK gate`（`53221649710`）与三仓 `SDK integration`（`53221706346`，32/32 双轨一次通过，`4m35s`），`sdk-gate` 只读复核（`53222680689`，`29s`）零阻断。
+- 生产发包 `sdk-rollout.yml (mode=publish, root=317)`（run `53222824265`）：
+  - `Check SDK pair` `33s`、`Freeze SDK handoff` `52s`（三包独立 `package_trees` 摘要：`yoao-sdk` `552e5a6d...`、`yoao-plugin-sdk` `e12ef634...`、`@yoao/plugin-sdk` `6293b089...`）、`Verify SDK releases` `7m42s`、`Resolve public locks` `39s`、`Propose updates` `1m5s`。
+  - 子发布 `SDK publish`（`53223267178`）发布 `yoao-sdk==0.24.0`（tag `sdk-v0.24.0` -> `e25f0ae6f`）：
+    - `yoao_sdk-0.24.0-py3-none-any.whl`: `ac08ca0909ad55f8c03b60d5a0b1168154cac5e8e46098ce5674a66f55de9792`
+    - `yoao_sdk-0.24.0.tar.gz`: `32ab98697661d6132821db81f23897214921dbe8910dfe452c4647e5e9c85d72`
+  - 子发布 `Plugin SDK publish`（`53223460564`）发布 `yoao-plugin-sdk==0.5.0` 与 `@yoao/plugin-sdk@0.5.0`（tag `plugin-sdk-v0.5.0` -> `e25f0ae6f`，`--latest=false`）：
+    - `yoao_plugin_sdk-0.5.0-py3-none-any.whl`: `c0cb75fc18eeea6f6438851b39bc8d0cbbebb6970dc81217a92f605ab46058a5`
+    - `yoao_plugin_sdk-0.5.0.tar.gz`: `06613ab357dc96121b1e45ffdbdde954b9eb3ca82a24c2468092a9857236dcdd`
+    - `yoao-plugin-sdk-0.5.0.tgz`: `308eee963c040660962f086c639c4885e9fdfcd54871e1254d5baf2d740e56a2`
+    - npm SRI: `sha512-7S/s/qHNZLWr0yNw4gHZ2WELFLuTwfJqbbgn7DFHsTwPnalCN75ngBTVv+nLvGUZbCwanqvQcmhOCdATED49gg==`
+    - npm dist-tags: `latest: 0.5.0`；SLSA provenance v1 指向 `https://github.com/YOAO-Labs/YOAO` / `.github/workflows/plugin-publish.yml` / `refs/heads/dev`；npm Trusted Publisher 验证为 `Status: Valid`。
+    - PyPI Security History 验证由 OpenID created token 自 `https://github.com/YOAO-Labs/YOAO/commit/e25f0ae6f9063ca4fc5d2da5a59803c5c4a6fa59` 上传。
+    - 全部 PyPI、npm 实时下载字节与两份 GitHub Release `SHA256SUMS` 逐字节校验一致；未发布任何容器镜像。
+
+### 3. 公开源仓外契约与五类插件作者验收
+
+- 公开 PyPI `--official` 仓外测试（下载并校验 `yoao_sdk-0.24.0` 与 `yoao_plugin_sdk-0.5.0` wheel 对比 `YOAO@e25f0ae6f`）：`yoao 0.24.0@platform0.26.2`，`16 passed` + `1120 passed`。
+- 公开 PyPI（`0.5.0` / `0.24.0`）+ 公开 npm（`@yoao/plugin-sdk@0.5.0`）五类插件独立复跑（干净空目录、`uv venv --python 3.12 --seed` 断言无预装 `setuptools`/`wheel`、零本地包、零 `PYTHONPATH`、零 `[dev]`，退出码 0）：
+  1. `inference`：`pip install yoao-plugin-sdk[inference]==0.5.0` 解析 `yoao-sdk==0.24.0`；阈值 `230` 触发检查失败、`180` 隔离构建 `my_color_region_plugin-0.1.0-py3-none-any.whl`；全新服务 venv 匿名 `/setup` 返回 HTTP `403`，复制 `Verify with:` 命令通过，SIGTERM 后临时令牌清理。
+  2. `trainer`：仅装基础包 `yoao-plugin-sdk==0.5.0`（断言未安装 `yoao-sdk`），隔离 `pip install --no-deps`，`yoao-plugin trainer check --preview` 通过，`describe` 通过宿主 `TrainerCapabilitiesV1`（`framework_id: my_trainer_plugin`）。
+  3. `format_adapter`：仅装基础包 `yoao-plugin-sdk==0.5.0`，`validate` 与 `format check` 通过，ZIP 通过宿主 `stage_uploaded_format_adapter_bundle()`（`custom.format.my-format-plugin`，`third_party_macos_sandbox`）。
+  4. `theme`：`npx --yes --package=@yoao/plugin-sdk@0.5.0 yoao-plugin-js validate` 与 `validate-theme` 通过，宿主 `validate_theme_tokens_map()` 与实机 HeadlessChrome 计算色（`rgb(254, 249, 195)` / `rgb(30, 27, 75)`）匹配。
+  5. `workbench`：安装公开 `@yoao/plugin-sdk@0.5.0` 与 `esbuild`，`npm run build && npm run validate` 生成不含私钥的签名 ZIP（worker `29,550` 字节），宿主 `verify_workbench_plugin_bundle()` 放行合法包并拦截篡改脚本（`script_digest_mismatch`）与缺 Worker（`missing_script`）；独立 `tsc --strict --skipLibCheck false` 三入口编译通过；`esbuild --platform=browser` 零 `node:*` 导入；实机 HeadlessChrome（`Buffer === undefined`）验证中文 `uiView`、16384 字节超限拒绝、`extension: {}` 拒绝与真实 Web Worker（`bridge_version: "1.1"`、`"Public Registry Lens"`、`ref-ann-42` -> 过滤 `"行人"` -> `ref-ann-99`）。
+- 边界说明：本次公开源复跑覆盖公开文档命令、宿主 Python 预检/暂存/校验接口与实机 Chromium Worker/主题 DOM；完整多服务隔离 Web UI 界面点击交互留作后续可选全栈 UI 验收。
+
+### 4. 下游正式锁合入、默认分支收口、`refresh` 幂等与 PR-6 归档
+
+- 唯一锁 PR `YOAO-Plugins#33`（`automation/sdk-0.24.0-0.5.0`，21 文件）：22/22 检查（含公开源 `sdk-regression` `53224523352`）全绿且零审查意见，合并至 `79f15f113785adddfefef6d06b1f1739d550120f`。
+- 默认分支最终回归：`YOAO#317` `generation 2`（`53225330295`）+ 公开源回归 `53225917400` 全部通过，`yoao-sdk-gate[bot]` 在 `YOAO#317` 签署 **`completed`**。
+- `refresh` 幂等复核：独立运行 `sdk-rollout.yml mode=refresh`（`53226525538`，`2m41s`），`sdk-delivery-1` 报告 `status: "already_current"`，零新发布运行、零重复 PR。
+- **PR-6 下游链接 (`YOAO-Plugins#34` -> `9c5325154133b9bb1f3ac1a7d0d7a363a11e3a7c`)**：4 个 README 文件更新，22/22 检查通过（`yoao-sdk-gate` 返回 `external_id: unrelated` 成功），零审查意见并已合并。
+- **PR-6 旧仓公告与退场**：核对规则集 `30947623` 属 `YOAO-Labs/Plugin-SDK`，经维护者显式批准仅对旧仓设 `SDK_GATE_ENABLED=false` 并停用 `30947623`，合并双语归档公告 `Plugin-SDK#33`（`6c02249cccf082e0c752bfadce0c464104f38ba6`，21/21 检查通过，Codex Review `Completed` 零意见）。确认 `YOAO`、`YOAO-Plugins`、`YOAO-Docs` 保护规则集（`30947620`/`30947626`/`30948428` 与 baseline）均保持 `active`。
+- **权限撤销与归档核验**：
+  - 4 个 SDK GitHub App（`yoao-sdk-rollout` `198632081`、`yoao-sdk-gate` `199456388`、`yoao-sdk-notify` `199457403`、`yoao-sdk-rollout-reader` `199457886`）均已移除 `YOAO-Labs/Plugin-SDK`，保留三仓安装；移除后实跑 `SDK gate`（`53247345931`，`27s`）通过（含定时对账 `53224337435` 及多次 live 对账均无错误；注：GitHub 对高频 cron 有节流，未额外空等第二次 cron 触发，以 live 对账 `53247345931` 实证）。
+  - PyPI（`yoao-plugin-sdk`）与 npm（`@yoao/plugin-sdk`）均已移除旧 `YOAO-Labs/Plugin-SDK` Trusted Publisher，仅保留 `YOAO-Labs/YOAO` / `plugin-publish.yml`。
+  - 经维护者显式确认执行 `gh repo archive YOAO-Labs/Plugin-SDK --yes`，核验 `archived: true`，历史 `v0.4.0` Release 全部 4 个资产下载链接返回 HTTP `206` 可访问。
